@@ -221,3 +221,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# flowgraph
+data/
+out/
+third_party/
+*.out
