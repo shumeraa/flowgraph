@@ -3,13 +3,13 @@
 #SBATCH -p gpu-a100-dev
 #SBATCH -N 1
 #SBATCH -n 1
-#SBATCH -A CCR26069
+#SBATCH -A CCR25016
 #SBATCH -t 01:00:00
 #SBATCH --cpus-per-task=8
 #SBATCH -o out/seg-sweep.%j.out
 #SBATCH -e out/seg-sweep.%j.out
 # Compare detector vocabularies (fixed / wide / VLM-proposed). Submit from the repo root.
-WORK=/work/11808/shumera/ls6
+WORK=/work/11808/shumera/ls6/flowgraph_shared_resources
 ROOT="${SLURM_SUBMIT_DIR:-$PWD}"
 export HF_HOME=$WORK/hf_cache HF_HUB_OFFLINE=1
 PY="$ROOT/.venv/bin/python"
