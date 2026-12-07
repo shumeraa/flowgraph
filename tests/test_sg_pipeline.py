@@ -43,7 +43,7 @@ def flow(a, b): return np.zeros((2, H, W), np.float32)
 
 class MockVLM:
     def __init__(self, reid=None, dyn=False):
-        self.B, self.calls, self.reid, self.dyn = None, [], reid or {5: "new", 8: "first"}, dyn
+        self.B, self.calls, self.reid, self.dyn, self.prompts = None, [], reid or {5: "new", 8: "first"}, dyn, {}
 
     def track_of(self, key, i):
         """Track id the builder gave to object `key` in frame i (by mask overlap), or None."""
@@ -52,7 +52,7 @@ class MockVLM:
             if t is not None and self.B.mask(i, b)[(y0 + y1) // 2, (x0 + x1) // 2]: return t
 
     def __call__(self, kind, images, text, max_tokens=0):
-        i = idx(images[-1] if kind == "m1_missing" else images[0]); self.calls.append((kind, i))
+        i = idx(images[-1] if kind == "m1_missing" else images[0]); self.calls.append((kind, i)); self.prompts[(kind, i)] = text
         if kind == "detect":
             return json.dumps([dict(name=o["name"], type=o["type"], bbox_2d=norm(o["box"]))
                                for k, o in OBJ.items() if i in o["frames"] and (k, i) not in MISSED])
@@ -63,7 +63,7 @@ class MockVLM:
                 else: ans.append(dict(id=int(t), visible=False))
             return json.dumps(ans)
         if kind == "m2_reid":
-            cands = [int(c) for c in re.findall(r"object (\d+)", text)]
+            cands = re.findall(r"candidate ([A-D])", text)
             a = self.reid.get(i, "new")
             return json.dumps({"answer": cands[0] if a == "first" else a})
         if kind == "relate":
@@ -108,8 +108,9 @@ def test_full_pipeline():
     e = edge(B, edges, L, T)
     assert (e["source"], e["relation"], e["target"]) == (L, "on", T) and e["timesteps"] == list(range(N))
     assert edge(B, edges, Y, T) is None
-    # the type list is passed back to the detector after the first frame
-    assert "Types already used in this video: table, lamp, chair" in SG.P_TYPES_SEEN.format(seen=", ".join(B.types))
+    # the type list is passed back to the detector from the second frame on
+    assert "Types already used" not in vlm.prompts[("detect", 0)]
+    assert "Types already used in this video: table, lamp, chair." in vlm.prompts[("detect", 1)]
 
 
 def test_without_m2_chair_gets_two_ids():
@@ -136,8 +137,23 @@ def test_unsure_goes_to_review_queue_then_human_answer_is_used(tmp_path):
     B, keep, edges, vlm = build(reid={5: "new", 8: "unsure"}, review_dir=tmp_path / "review")
     assert len(B.tracks) == 5 and len(B.review) == 1 and B.stats["human_pending"] == 1
     r = B.review[0]; assert r["frame"] == 8 and Path(r["picture"]).exists()
-    B2, *_ = build(reid={5: "new", 8: "unsure"}, answers={f"{r['frame']}:{r['det']}": r["candidates"][0]})
+    c = r["candidates"][0]; assert c["letter"] == "A" and c["ref"] == "0:2"           # chair A was first seen as detection 2 of frame 0
+    B2, *_ = build(reid={5: "new", 8: "unsure"}, answers={f"{r['frame']}:{r['det']}": c["ref"]})
     assert len(B2.tracks) == 4 and not B2.review and B2.stats["human_same"] == 1
+    assert B2.tracks[B2.assign[8][r["det"]]]["seen"][0] == (0, 2)
+
+
+def test_human_answer_that_no_longer_names_a_candidate_is_asked_again():
+    # an answer must name a candidate; a bare object ID (old format) or a reference to the wrong object is not trusted
+    for bad in (3, "5:3", "garbage"):
+        B, *_ = build(reid={5: "new", 8: "unsure"}, answers={"8:2": bad})
+        assert len(B.tracks) == 5 and len(B.review) == 1 and B.stats["human_stale"] == 1, bad
+
+
+def test_m2_number_answer_is_not_trusted():
+    # "2" could mean image 2 or object 2: only a candidate letter links
+    B, keep, edges, vlm = build(reid={5: "new", 8: "2"})
+    assert len(B.tracks) == 5 and B.stats["m2_unparsed"] == 1 and B.stats["m2_same"] == 0
 
 
 def test_write_outputs(tmp_path):
@@ -168,6 +184,13 @@ def test_ranges():
     assert SG.ranges([0, 1, 2, 5, 6, 9]) == "0-2, 5-6, 9" and SG.ranges([]) == ""
 
 
-@pytest.mark.parametrize("t,expect", [('[{"a": 1}]', [{"a": 1}]), ('x [{"a": 1}, {"b": ] y', [{"a": 1}]), ("", []), ('{"a": 1}', [])])
+@pytest.mark.parametrize("t,expect", [('[{"a": 1}]', [{"a": 1}]), ('x [{"a": 1}, {"b": ] y', [{"a": 1}]), ("", []), ('{"a": 1}', [{"a": 1}]),
+                                       ('[{"id": 3, "visible": false}, {"id": 5, "visi', [{"id": 3, "visible": False}])])
 def test_json_list(t, expect):
     assert SG.json_list(t) == expect
+
+
+def test_word_and_truthy():
+    assert SG.word("Chairs") == "chair" and SG.word("Trash Cans") == "trash can"
+    assert SG.word("clothes") == "clothes" and SG.word("glasses") == "glasses"
+    assert SG.truthy(True) and SG.truthy("true") and not SG.truthy("false") and not SG.truthy(None)

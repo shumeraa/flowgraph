@@ -18,7 +18,7 @@ Output out/sg/<scene>/<variant>/: scene_graph.json (vertices + edges), frames/, 
 VLM calls are cached in out/sg/<scene>/vlm_cache.json (keyed by prompt + images), so variants and reruns reuse answers.
 VLM = OpenAI-compatible vLLM server (VLM_URL) that accepts several images per prompt (--limit-mm-per-prompt '{"image":6}').
 Usage: python sg_pipeline.py scene0318_00 [--no-m1] [--no-m2] [--no-m3] [--noflow] [--human auto|ask|queue] [--frames N]"""
-import argparse, base64, hashlib, io, json, os, re, sys, urllib.request
+import argparse, base64, hashlib, io, json, os, re, signal, sys, urllib.request
 from collections import Counter, defaultdict
 from pathlib import Path
 import numpy as np, cv2
@@ -52,11 +52,12 @@ P_MISS = ("Image 1 is a frame of a video of a room. Image 2 is the next frame; t
           "visible in image 2, and if it is, give its tight bounding box in image 2, normalised to 0-1000 (x1,y1,x2,y2; origin top-left). "
           'Answer with a JSON list only: [{{"id": 3, "visible": true, "bbox_2d": [x1, y1, x2, y2]}}, {{"id": 5, "visible": false}}]. '
           "Tagged objects: {tags}")
-P_REID = ("Image 1 is the current frame of a video of a room; the {type} in the red box was just detected. Images 2 to {last} are earlier "
+P_REID = ("Image 1 is the current frame of a video of a room; the {type} in the red box was just detected. The other images are earlier "
           "frames of the same video, each with one previously seen {type} in a red box: {cands}. The camera moves, so the same object can "
           "look different from another viewpoint; use its shape, colour and surroundings. Is the boxed {type} in image 1 the same physical "
-          'object as one of the earlier ones? Answer with JSON only: {{"answer": <object number>}} if it is the same object, '
+          'object as one of the candidates? Answer with JSON only: {{"answer": "A"}} (the candidate\'s letter) if it is the same object, '
           '{{"answer": "new"}} if it is a different object, or {{"answer": "unsure"}} if you cannot tell.')
+LETTERS = "ABCD"      # M2 candidates are named by letter, so the VLM cannot confuse an image number with an object number
 P_REL = ("The objects in this image are marked with numbered tags. List the clearly visible spatial relations between pairs of tagged "
          "objects. Use only these predicates: " + ", ".join(PRED) + ". 'on' = resting on top of; 'inside' = contained in. Only state relations "
          "you are confident about, and do not repeat a relation in both directions. Answer with a JSON list only: "
@@ -99,10 +100,19 @@ class VLM:
 
 
 def json_list(t):
-    m = re.search(r"\[.*\]", t or "", re.S)
-    try: v = json.loads(m.group(0)) if m else []
-    except json.JSONDecodeError: v = [json.loads(o) for o in re.findall(r"\{[^{}]*\}", t) if _loads_ok(o)]
-    return v if isinstance(v, list) else []
+    """The JSON list in a VLM reply. If it is broken or cut off (no closing ']'), keep the complete {...} entries."""
+    t = t or ""; m = re.search(r"\[.*\]", t, re.S)
+    if m:
+        try:
+            v = json.loads(m.group(0))
+            if isinstance(v, list): return v
+        except json.JSONDecodeError: pass
+    return [json.loads(o) for o in re.findall(r"\{[^{}]*\}", t) if _loads_ok(o)]
+
+
+def truthy(v):
+    """JSON true, or the strings "true" / "yes" (a VLM sometimes quotes booleans)."""
+    return v is True or (isinstance(v, str) and v.strip().lower() in ("true", "yes"))
 
 
 def json_obj(t):
@@ -116,8 +126,14 @@ def _loads_ok(s):
     except json.JSONDecodeError: return False
 
 
+KEEP_PLURAL = {"clothes", "glasses", "pants", "jeans", "shorts", "trousers", "scissors", "bus", "lens", "series", "species", "news", "headphones"}
+
+
 def word(s):
-    w = _norm(str(s or "")); return _sing(w) if w else ""
+    """Lower-case, strip and singularise a name or type ("Chairs" -> "chair"); plural-only nouns stay ("clothes")."""
+    w = _norm(str(s or ""))
+    if not w: return ""
+    return w if w.split(" ")[-1] in KEEP_PLURAL else _sing(w)
 
 
 def box_px(b):
@@ -247,7 +263,7 @@ class Builder:
             try: t = int(o.get("id"))
             except (TypeError, ValueError): continue
             bx = box_px(o.get("bbox_2d"))
-            if t not in miss or self.tracks[t]["last_i"] == i or not o.get("visible") or bx is None: continue
+            if t not in miss or self.tracks[t]["last_i"] == i or not truthy(o.get("visible")) or bx is None: continue
             m = np.asarray(self.sam(self.imgs[i], bx[None])[0], bool)
             if m.sum() < MIN_AREA: self.stats["m1_too_small"] += 1; continue
             ov = [iou(m, d["mask"]) for d in self.dets[i]]
@@ -257,7 +273,6 @@ class Builder:
             elif b >= 0 and ov[b] >= M1_IOU:                                     # that spot already belongs to another object
                 self.stats["m1_conflict"] += 1
             else:                                                                # the detector missed it: add the mask
-                tr = self.tracks[t]
                 self.dets[i].append(dict(name=self.tname(t), type=self.ttype(t), mask=m, src="m1")); self.assign[i].append(None)
                 self.link(t, i, len(self.dets[i]) - 1, "m1_added")
 
@@ -267,31 +282,48 @@ class Builder:
         cands = sorted((t for t in self.tracks if t not in here and self.ttype(t) == d["type"]), key=lambda t: -self.tracks[t]["last_i"])[:MAX_CAND]
         if not cands: return None
         imgs = [red_box(self.imgs[i], d["mask"])] + [red_box(self.imgs[self.tracks[t]["last_i"]], self.last_mask(t)) for t in cands]
-        cdesc = ", ".join(f"image {k + 2} = object {t}" for k, t in enumerate(cands))
-        a = json_obj(self.vlm("m2_reid", imgs, P_REID.format(type=d["type"], last=len(cands) + 1, cands=cdesc), 200)).get("answer")
-        s = str(a).strip().lower(); num = re.search(r"\d+", s)
-        if num and int(num.group(0)) in cands: self.stats["m2_same"] += 1; return int(num.group(0))
-        if "unsure" in s: self.stats["m2_unsure"] += 1; return self.ask_human(i, b, cands, imgs)
-        self.stats["m2_new" if "new" in s else "m2_unparsed"] += 1
+        cdesc = ", ".join(f"image {k + 2} = candidate {LETTERS[k]}" for k in range(len(cands)))
+        a = str(json_obj(self.vlm("m2_reid", imgs, P_REID.format(type=d["type"], cands=cdesc), 200)).get("answer")).strip()
+        m = re.fullmatch(r"(?:candidate\s+)?([A-Da-d])[.)]?", a)
+        if m and LETTERS.index(m.group(1).upper()) < len(cands): self.stats["m2_same"] += 1; return cands[LETTERS.index(m.group(1).upper())]
+        if "unsure" in a.lower(): self.stats["m2_unsure"] += 1; return self.ask_human(i, b, cands, imgs)
+        self.stats["m2_new" if a.lower() == "new" else "m2_unparsed"] += 1             # anything else (e.g. a number) is not trusted
         return None
+
+    # Human decisions are stored as "<frame>:<det>" (the question) -> "<frame>:<det>" of the chosen object's first sighting, or "new".
+    # Object IDs are not stored: they are numbered in order of creation and shift when an earlier decision changes.
+    def ref(self, t):
+        f, b = self.tracks[t]["seen"][0]; return f"{f}:{b}"
+
+    def from_ref(self, r, i):
+        m = re.fullmatch(r"\s*(\d+)\s*:\s*(\d+)\s*", str(r))
+        if not m: return None
+        f, b = int(m.group(1)), int(m.group(2))
+        return self.assign[f][b] if f < i and b < len(self.assign[f]) else None
 
     def ask_human(self, i, b, cands, imgs):
         key = f"{i}:{b}"; path = None
         if self.review_dir:
             self.review_dir.mkdir(parents=True, exist_ok=True); path = self.review_dir / f"frame{i}_det{b}.jpg"
-            tiles = [np.array(red_box(im, self.mask(i, b) if k == 0 else self.last_mask(cands[k - 1]), "NEW" if k == 0 else f"object {cands[k - 1]}").resize((320, 240)))
+            tiles = [np.array(red_box(im, self.mask(i, b) if k == 0 else self.last_mask(cands[k - 1]), "NEW" if k == 0 else f"{LETTERS[k - 1]}: object {cands[k - 1]}").resize((320, 240)))
                      for k, im in enumerate(imgs)]
             Image.fromarray(np.concatenate(tiles, 1)).save(path, quality=90)
-        if key not in self.answers and self.human == "ask":
-            print(f"\nFrame {i}: is the new {self.dets[i][b]['type']} the same as an earlier one? Picture: {path}\n"
-                  f"  candidates: {', '.join(map(str, cands))}. Type an object number, or press Enter for a new object.", flush=True)
-            r = input("> ").strip()
-            self.answers[key] = int(r) if r.isdigit() and int(r) in cands else "new"
         ans = self.answers.get(key)
-        if ans is None: self.review.append(dict(frame=i, det=b, type=self.dets[i][b]["type"], candidates=cands, picture=str(path) if path else None))
-        if isinstance(ans, int) and ans in cands and ans not in self.assign[i]: self.stats["human_same"] += 1; return ans
-        self.stats["human_new" if ans is not None else "human_pending"] += 1
-        return None
+        t = self.from_ref(ans, i) if ans not in (None, "new") else None
+        valid = ans == "new" or (t in cands and t not in self.assign[i])
+        if not valid and self.human == "ask":
+            print(f"\nFrame {i}: is the new {self.dets[i][b]['type']} the same as an earlier one? Picture: {path}\n  candidates: "
+                  + ", ".join(f"{LETTERS[k]} = object {c}" for k, c in enumerate(cands)) + ". Type a letter, or press Enter for a new object.", flush=True)
+            r = input("> ").strip().upper()
+            ans = self.ref(cands[LETTERS.index(r)]) if len(r) == 1 and r in LETTERS[:len(cands)] else "new"
+            self.answers[key] = ans; t = self.from_ref(ans, i) if ans != "new" else None; valid = True
+        if not valid:                                       # no answer yet, or a saved answer that no longer names a candidate
+            if ans is not None: self.stats["human_stale"] += 1
+            self.review.append(dict(frame=i, det=b, type=self.dets[i][b]["type"], picture=str(path) if path else None,
+                                    candidates=[dict(letter=LETTERS[k], object=c, ref=self.ref(c)) for k, c in enumerate(cands)]))
+            self.stats["human_pending"] += 1; return None
+        if ans == "new": self.stats["human_new"] += 1; return None
+        self.stats["human_same"] += 1; return t
 
     def step(self, i):
         self.detect(i); self.track(i)
@@ -433,11 +465,12 @@ def main(argv=None):
     vlm = VLM(os.environ.get("VLM_URL", "http://localhost:8000/v1/chat/completions"), SD / "vlm_cache.json")
     B = Builder(imgs, vlm, make_sam(a.sam1), None if a.noflow else make_flow(imgs), m1=not a.no_m1, m2=not a.no_m2, m3=not a.no_m3,
                 human=human, answers=answers, review_dir=D / "review")
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))           # Slurm time limit: still save the VLM cache and human answers
     try: keep, edges, _ = B.run()
     finally: vlm.save(); json.dump(B.answers, open(ap_path, "w"), indent=1)
     _, txt = write_outputs(B, keep, edges, fr, D, a.scene); print(txt)
     met = dict(scene=a.scene, variant=variant, frames=len(fr), ids_created=len(B.tracks), ids_kept=len(keep), edges=len(edges),
-               vlm_calls=dict(B.vlm.calls), vlm_calls_total=sum(B.vlm.calls.values()), events=dict(B.stats), review_pending=len(B.review))
+               vlm_calls=dict(B.vlm.calls), vlm_calls_total=sum(B.vlm.calls.values()), vlm_calls_cached=dict(B.vlm.hits), events=dict(B.stats), review_pending=len(B.review))
     try: met.update(gt_metrics(B, keep, a.scene, fr))
     except Exception as e: print("GT metrics skipped:", e)
     json.dump(met, open(D / "metrics.json", "w"), indent=1); print(json.dumps(met, indent=1))

@@ -11,15 +11,20 @@ architecture document. `sn_graph.py` itself is unchanged.
 | 1. Detect | The VLM lists objects with a **name** ("office chair") and a **type** ("chair"). From frame 2 on, the prompt lists the types already used, so variants reuse a type instead of making a new one. SAM 3 turns each box into a mask. | 1 per frame |
 | 2. Track | WAFT moves each recent object's last mask into this frame. Hungarian matching on mask IoU (≥ 0.3) keeps its ID. Objects missing up to 3 frames are still re-linked this way (one direct flow from the last frame they were seen). | 0 |
 | **M1** Missing objects | Objects seen in the previous frame but not linked now. The VLM gets the previous frame (missing objects tagged) and this frame, and says for each whether it is still there and where. SAM 3 makes the mask; it joins the old ID. | ≤ 1 per frame |
-| **M2** Same object again? | A detection that is still unlinked is compared with every earlier object **of the same type** (at most the 4 most recent): the VLM sees this frame with the new box, plus each candidate's last frame with its box. Same → old ID, new → new ID, unsure → a human decides. | 1 per new object that has same-type candidates |
+| **M2** Same object again? | A detection that is still unlinked is compared with every earlier object **of the same type** (at most the 4 most recent): the VLM sees this frame with the new box, plus each candidate's last frame with its box, named candidate A–D. Answer = a letter (same object), "new" or "unsure" (a human decides); anything else, including a number, counts as new. | 1 per new object that has same-type candidates |
 | 3. Relate | After tracking, each frame is drawn with ID tags and the VLM lists relations (on, under, next to, in front of, behind, inside). Each (subject, relation, object) is its own edge with the frames it holds in, so one pair can be "next to" in frames 0-14 and "behind" in 15-16. An edge is kept if stated in ≥ 2 frames (one-frame statements are treated as VLM noise). "A behind B" and "B in front of A" count as one edge. | 1 per frame |
 | **M3** Persist | A kept relation is filled in over frames where one of its two objects was out of view, if it was stated just before and just after that gap. | 0 |
 
 ## Running it (on Lonestar6)
 
 ```bash
-sbatch scripts/run_sg.sh scene0318_00     # full pipeline + ablations (no-m1, no-m2, no-m3, none)
+sbatch scripts/run_sg.sh scene0318_00                                            # full pipeline; prints a job id
+sbatch --dependency=afterok:<job id> scripts/run_sg.sh scene0318_00 ablations    # no-m1, no-m2, no-m3, baseline
 ```
+
+The ablations run after the full job so they share its VLM cache, but only the detection calls are reused (relation and M1/M2
+prompts contain object IDs, which differ between variants). If the ablations job hits the 2 h limit, submit `no-m1`, `no-m2`,
+`no-m3` and `baseline` as separate jobs. A job stopped by the time limit still saves the VLM cache.
 
 Or by hand, with a vLLM server already running at `VLM_URL` and started with `--limit-mm-per-prompt '{"image":6}'`:
 
@@ -53,8 +58,14 @@ picture in `review/` (the new object next to each candidate), and is treated as 
 the report found splits are fixable later, while mixing up two objects is not.
 
 To decide the cases yourself, rerun with `--human ask` in an interactive session (e.g. `idev`) with the vLLM server up. The script
-shows each picture path and asks for an object number, or Enter for a new object. Answers are saved in `human_answers.json` in the
+shows each picture path and asks for a candidate letter, or Enter for a new object. Answers are saved in `human_answers.json` in the
 variant folder and reused on later runs. Changing an answer can change the prompts after it, so the server must be running.
+
+Or answer by hand: each `review_queue.json` entry lists candidates with a letter, their current object ID and a `ref`. Add the
+question key `"<frame>:<det>"` mapped to the chosen candidate's `ref` (or `"new"`) to `human_answers.json` and rerun, e.g.
+`{"8:2": "0:2"}`. A `ref` is where that object was first seen; object IDs are not used because they are renumbered when an earlier
+answer changes. An answer that no longer names a candidate goes back into the queue (`human_stale` in `metrics.json`). Clear the
+file after changing the detection prompt, the VLM, SAM, `MIN_AREA` or `DUP_IOU`, or deleting the VLM cache.
 
 ## Choices that differ from the architecture document
 
@@ -76,7 +87,8 @@ variant folder and reused on later runs. Changing an answer can change the promp
 ## Tests
 
 `tests/test_sg_pipeline.py` runs the whole builder on a synthetic 10-frame scene with a mock VLM, SAM and flow (CPU only, no
-ScanNet). It checks each modification and its ablation, the human review queue and answers, and the JSON output:
+ScanNet). Its 16 tests check each modification and its ablation, the human review queue and answers, M2 answer parsing, the
+JSON output and the parsing helpers:
 
 ```bash
 pip install numpy scipy opencv-python-headless pillow pytest
