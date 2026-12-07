@@ -70,6 +70,8 @@ variant folder and reused on later runs. Changing an answer can change the promp
   least 2 frames is its own edge.
 - **M3 does not fill a frame where both objects were visible** but the relation wasn't stated. There, the VLM saw both objects and
   did not report the relation, so it isn't assumed.
+- **M3 only fills between two statements of the same relation.** It never extends an edge before its first statement or after
+  its last one, so an object that leaves the view and never returns gets nothing filled.
 
 ## Tests
 
