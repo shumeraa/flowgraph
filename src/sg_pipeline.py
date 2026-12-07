@@ -18,7 +18,7 @@ Output out/sg/<scene>/<variant>/: scene_graph.json (vertices + edges), frames/, 
 VLM calls are cached in out/sg/<scene>/vlm_cache.json (keyed by prompt + images), so variants and reruns reuse answers.
 VLM = OpenAI-compatible vLLM server (VLM_URL) that accepts several images per prompt (--limit-mm-per-prompt '{"image":6}').
 Usage: python sg_pipeline.py scene0318_00 [--no-m1] [--no-m2] [--no-m3] [--noflow] [--human auto|ask|queue] [--frames N]"""
-import argparse, base64, hashlib, io, json, os, re, signal, sys, urllib.request
+import argparse, base64, hashlib, io, json, os, re, signal, socket, sys, urllib.request
 from collections import Counter, defaultdict
 from pathlib import Path
 import numpy as np, cv2
@@ -95,7 +95,13 @@ class VLM:
         return out
 
     def save(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True); tmp = self.path.with_suffix(".tmp")
+        """Merge with what is on disk (another job may have added answers), then replace the file atomically."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if self.path.exists():
+            try: disk = json.load(open(self.path))
+            except (OSError, json.JSONDecodeError): disk = {}
+            for k, v in disk.items(): self.cache.setdefault(k, v)
+        tmp = self.path.with_name(f"{self.path.name}.{socket.gethostname()}.{os.getpid()}.tmp")     # unique per process
         json.dump(self.cache, open(tmp, "w")); os.replace(tmp, self.path)
 
 
@@ -126,7 +132,7 @@ def _loads_ok(s):
     except json.JSONDecodeError: return False
 
 
-KEEP_PLURAL = {"clothes", "glasses", "pants", "jeans", "shorts", "trousers", "scissors", "bus", "lens", "series", "species", "news", "headphones"}
+KEEP_PLURAL = {"clothes", "eyeglasses", "sunglasses", "pants", "jeans", "shorts", "trousers", "scissors", "bus", "lens", "series", "species", "news", "headphones"}
 
 
 def word(s):
@@ -197,7 +203,7 @@ class Builder:
     def __init__(self, imgs, vlm, sam, flow=None, m1=True, m2=True, m3=True, human="queue", answers=None, review_dir=None, log=print):
         self.imgs, self.n, self.vlm, self.sam, self.flow = imgs, len(imgs), vlm, sam, flow
         self.m1, self.m2, self.m3, self.human, self.log = m1, m2, m3, human, log
-        self.answers = answers if answers is not None else {}            # human decisions, "frame:det" -> track id or "new"
+        self.answers = answers if answers is not None else {}            # human decisions, "frame:det" -> "frame:det" of the chosen object's first sighting, or "new"
         self.review_dir = Path(review_dir) if review_dir else None
         self.dets, self.assign = [], []                                   # dets[i][b] = dict(name, type, mask, src); assign[i][b] = track id
         self.tracks, self.types = {}, []                                  # tracks[id] = dict(id, names, types, last_i, last_b, seen)
@@ -284,7 +290,7 @@ class Builder:
         imgs = [red_box(self.imgs[i], d["mask"])] + [red_box(self.imgs[self.tracks[t]["last_i"]], self.last_mask(t)) for t in cands]
         cdesc = ", ".join(f"image {k + 2} = candidate {LETTERS[k]}" for k in range(len(cands)))
         a = str(json_obj(self.vlm("m2_reid", imgs, P_REID.format(type=d["type"], cands=cdesc), 200)).get("answer")).strip()
-        m = re.fullmatch(r"(?:candidate\s+)?([A-Da-d])[.)]?", a)
+        m = re.fullmatch(r"(?:candidate\s+)?([A-D])[.)]?", a, re.I)
         if m and LETTERS.index(m.group(1).upper()) < len(cands): self.stats["m2_same"] += 1; return cands[LETTERS.index(m.group(1).upper())]
         if "unsure" in a.lower(): self.stats["m2_unsure"] += 1; return self.ask_human(i, b, cands, imgs)
         self.stats["m2_new" if a.lower() == "new" else "m2_unparsed"] += 1             # anything else (e.g. a number) is not trusted
@@ -309,8 +315,10 @@ class Builder:
                      for k, im in enumerate(imgs)]
             Image.fromarray(np.concatenate(tiles, 1)).save(path, quality=90)
         ans = self.answers.get(key)
+        if isinstance(ans, str) and ans.strip().lower() == "new": ans = "new"
         t = self.from_ref(ans, i) if ans not in (None, "new") else None
         valid = ans == "new" or (t in cands and t not in self.assign[i])
+        if ans is not None and not valid: self.stats["human_stale"] += 1   # a saved answer that no longer names a candidate
         if not valid and self.human == "ask":
             print(f"\nFrame {i}: is the new {self.dets[i][b]['type']} the same as an earlier one? Picture: {path}\n  candidates: "
                   + ", ".join(f"{LETTERS[k]} = object {c}" for k, c in enumerate(cands)) + ". Type a letter, or press Enter for a new object.", flush=True)
@@ -318,7 +326,6 @@ class Builder:
             ans = self.ref(cands[LETTERS.index(r)]) if len(r) == 1 and r in LETTERS[:len(cands)] else "new"
             self.answers[key] = ans; t = self.from_ref(ans, i) if ans != "new" else None; valid = True
         if not valid:                                       # no answer yet, or a saved answer that no longer names a candidate
-            if ans is not None: self.stats["human_stale"] += 1
             self.review.append(dict(frame=i, det=b, type=self.dets[i][b]["type"], picture=str(path) if path else None,
                                     candidates=[dict(letter=LETTERS[k], object=c, ref=self.ref(c)) for k, c in enumerate(cands)]))
             self.stats["human_pending"] += 1; return None
@@ -467,7 +474,9 @@ def main(argv=None):
                 human=human, answers=answers, review_dir=D / "review")
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))           # Slurm time limit: still save the VLM cache and human answers
     try: keep, edges, _ = B.run()
-    finally: vlm.save(); json.dump(B.answers, open(ap_path, "w"), indent=1)
+    finally:
+        vlm.save(); tmp = ap_path.with_name(f"{ap_path.name}.{os.getpid()}.tmp")
+        json.dump(B.answers, open(tmp, "w"), indent=1); os.replace(tmp, ap_path)
     _, txt = write_outputs(B, keep, edges, fr, D, a.scene); print(txt)
     met = dict(scene=a.scene, variant=variant, frames=len(fr), ids_created=len(B.tracks), ids_kept=len(keep), edges=len(edges),
                vlm_calls=dict(B.vlm.calls), vlm_calls_total=sum(B.vlm.calls.values()), vlm_calls_cached=dict(B.vlm.hits), events=dict(B.stats), review_pending=len(B.review))

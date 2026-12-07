@@ -192,5 +192,19 @@ def test_json_list(t, expect):
 
 def test_word_and_truthy():
     assert SG.word("Chairs") == "chair" and SG.word("Trash Cans") == "trash can"
-    assert SG.word("clothes") == "clothes" and SG.word("glasses") == "glasses"
+    assert SG.word("clothes") == "clothes" and SG.word("sunglasses") == "sunglasses" and SG.word("wine glasses") == "wine glass"
     assert SG.truthy(True) and SG.truthy("true") and not SG.truthy("false") and not SG.truthy(None)
+
+
+def test_vlm_cache_save_merges_with_disk(tmp_path):
+    p = tmp_path / "vlm_cache.json"
+    a, b = SG.VLM("http://unused", p), SG.VLM("http://unused", p)       # two jobs that loaded the same (empty) cache
+    a.cache["k1"] = "from job a"; a.save()
+    b.cache["k2"] = "from job b"; b.save()                               # must not erase job a's entry
+    assert json.load(open(p)) == {"k1": "from job a", "k2": "from job b"}
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_human_answer_new_any_case():
+    B, *_ = build(reid={5: "new", 8: "unsure"}, answers={"8:2": "New"})
+    assert len(B.tracks) == 5 and not B.review and B.stats["human_new"] == 1

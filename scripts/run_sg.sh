@@ -14,7 +14,8 @@
 # Run the full pipeline first; start the ablations after it, so they share its VLM cache:
 #   sbatch scripts/run_sg.sh scene0318_00                      -> prints a job id
 #   sbatch --dependency=afterok:<job id> scripts/run_sg.sh scene0318_00 ablations
-# If the ablations job hits the 2 h limit, submit the four modes as separate jobs instead.
+# If the ablations job hits the 2 h limit, submit the four modes as separate jobs, each chained to the previous one
+# (sbatch --dependency=afterany:<previous job id> ...), so no two jobs write the shared cache at the same time.
 # Same vLLM server as run_graph.sh, but with up to 6 images per prompt (M1 sends 2, M2 up to 5).
 # Only detection calls are shared between variants from the cache (relation and M1/M2 prompts contain object IDs, which differ).
 # "Unsure" re-identifications go to out/sg/<scene>/<variant>/review_queue.json (batch jobs cannot ask); see docs/sg_pipeline.md.

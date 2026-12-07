@@ -24,7 +24,8 @@ sbatch --dependency=afterok:<job id> scripts/run_sg.sh scene0318_00 ablations   
 
 The ablations run after the full job so they share its VLM cache, but only the detection calls are reused (relation and M1/M2
 prompts contain object IDs, which differ between variants). If the ablations job hits the 2 h limit, submit `no-m1`, `no-m2`,
-`no-m3` and `baseline` as separate jobs. A job stopped by the time limit still saves the VLM cache.
+`no-m3` and `baseline` as separate jobs, each chained to the previous with `--dependency=afterany:<job id>` so two jobs never
+write the shared cache at once. A job stopped by the time limit still saves the VLM cache.
 
 Or by hand, with a vLLM server already running at `VLM_URL` and started with `--limit-mm-per-prompt '{"image":6}'`:
 
@@ -87,7 +88,7 @@ file after changing the detection prompt, the VLM, SAM, `MIN_AREA` or `DUP_IOU`,
 ## Tests
 
 `tests/test_sg_pipeline.py` runs the whole builder on a synthetic 10-frame scene with a mock VLM, SAM and flow (CPU only, no
-ScanNet). Its 16 tests check each modification and its ablation, the human review queue and answers, M2 answer parsing, the
+ScanNet). Its 18 tests check each modification and its ablation, the human review queue and answers, M2 answer parsing, the
 JSON output and the parsing helpers:
 
 ```bash
