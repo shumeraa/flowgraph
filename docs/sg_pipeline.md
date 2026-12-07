@@ -37,6 +37,9 @@ cd src && python sg_pipeline.py scene0318_00 [--no-m1] [--no-m2] [--no-m3] [--no
    "edges": [{"source": 1, "target": 2, "relation": "next to", "timesteps": [0, 1, 2, 3, 4], "observed": [0, 1, 4]}]}
   ```
   - `timesteps` are indices into `frames`. They include frames filled in by M3; `observed` has only the frames where the VLM stated the relation.
+    `observed` is always a subset of `timesteps` (equal when nothing was filled, or with M3 off). They differ because the VLM can only
+    describe objects it can see: a chair next to a table that is out of view in frames 3-7 gives `observed` = [0, 1, 2, 8, 9], and M3
+    fills the gap so `timesteps` = [0 ... 9]. Keeping both separates real observations from M3's assumptions.
   - `last_frame` and `crop` are files next to the JSON. Each is the frame where the object was last seen, and the crop of the object from that frame.
 - `graph.txt` is the same graph in readable form, with timesteps as ranges (`frames 0-14, 17-24`).
 - `metrics.json` has the ID counts, VLM calls per kind, how often each step fired (`waft`, `m1_added`, `m2_same`, `m3_filled_frames`, …), and the identity metrics against ScanNet GT. The GT metrics use the same definitions as `sn_graph.py`, so they compare directly with the report's "10 vs 5 IDs" table.
