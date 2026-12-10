@@ -1,0 +1,14 @@
+# Python 3.10 venv. Install torch first (CUDA 12.6 build):
+#   pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cu126
+# vLLM is not installed here: it runs from the container (see README).
+transformers>=5      # Sam3TrackerModel (facebook/sam3 is a gated HF repo: accept its terms, then `huggingface-cli login`)
+numpy
+scipy
+opencv-python-headless
+pillow
+plyfile              # GT relations from the ScanNet meshes
+pytest
+# WAFT's own dependencies:
+einops
+timm
+safetensors

@@ -221,3 +221,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# local links to shared resources
+third_party/WAFT
+third_party/
+.venv
+out/
