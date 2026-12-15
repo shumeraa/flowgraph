@@ -72,10 +72,9 @@ class MockVLM:
             r = []
             if T in tags and X in tags: r.append(dict(s=X, p="next to", o=T))
             if T in tags and L in tags: r.append(dict(s=L, p="on", o=T))
-            if self.dyn and T in tags and Y in tags:                     # chair B: next to the table in 5-7, behind it in 8-9
+            if self.dyn and T in tags and Y in tags:                     # chair B: next to the table in 5-7, under it in 8-9
                 if i <= 7: r.append(dict(s=T, p="next to", o=Y) if i == 6 else dict(s=Y, p="next to", o=T))
-                elif i == 8: r.append(dict(s=Y, p="behind", o=T))
-                else: r.append(dict(s=T, p="in front of", o=Y))        # same fact, worded the other way
+                else: r.append(dict(s=Y, p="under", o=T))
             if self.dyn and i == 3 and T in tags and L in tags: r.append(dict(s=L, p="next to", o=T))   # a one-frame slip: dropped
             return json.dumps(r)
         raise ValueError(kind)
@@ -108,9 +107,8 @@ def test_full_pipeline():
     e = edge(B, edges, L, T)
     assert (e["source"], e["relation"], e["target"]) == (L, "on", T) and e["timesteps"] == list(range(N))
     assert edge(B, edges, Y, T) is None
-    # the type list is passed back to the detector from the second frame on
-    assert "Types already used" not in vlm.prompts[("detect", 0)]
-    assert "Types already used in this video: table, lamp, chair." in vlm.prompts[("detect", 1)]
+    # the detection prompt is the minimal one on every frame: no type list is passed back
+    assert vlm.prompts[("detect", 0)] == vlm.prompts[("detect", 1)] == SG.P_DET.format() and "Types already used" not in vlm.prompts[("detect", 1)]
 
 
 def test_without_m2_chair_gets_two_ids():
@@ -174,9 +172,9 @@ def test_relation_changes_over_time_gives_two_edges_for_one_pair():
     B, keep, edges, vlm = build(dyn=True)
     T, Y, L = vlm.track_of("table", 9), vlm.track_of("Y", 9), vlm.track_of("lamp", 9)
     es = {e["relation"]: e for e in pair(edges, T, Y)}
-    assert set(es) == {"next to", "behind"}
+    assert set(es) == {"next to", "under"}
     assert es["next to"]["timesteps"] == [5, 6, 7]                               # 'Y next to T' and 'T next to Y' are one edge
-    assert (es["behind"]["source"], es["behind"]["target"], es["behind"]["timesteps"]) == (Y, T, [8, 9])   # 'T in front of Y' merged in
+    assert (es["under"]["source"], es["under"]["target"], es["under"]["timesteps"]) == (Y, T, [8, 9])
     assert [e["relation"] for e in pair(edges, L, T)] == ["on"]                  # the one-frame 'next to' is dropped
 
 

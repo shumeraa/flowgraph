@@ -227,3 +227,20 @@ third_party/WAFT
 third_party/
 .venv
 out/
+
+# per-scene walkthrough outputs (local, large)
+walkthrough
+
+# human review dataset (ScanNet images: do not redistribute)
+/review/
+
+# local datasets (ScanNet / SceneNN: do not redistribute)
+/data/
+
+# eval run outputs and example images (ScanNet frames)
+evals/*/out/
+evals/*/results/examples/
+
+# slide decks and their images (contain ScanNet frames)
+slides/*.pptx
+slides/img/

@@ -10,8 +10,8 @@ Frames are processed in order. For frame t:
               where that object was last seen, with its box). same -> old ID; new -> new ID; unsure -> a human decides (terminal
               if interactive, else review_queue.json and a new ID).
   3  relate : after tracking, the VLM lists relations between the tagged objects of each frame. Each (subject, relation, object) is
-              its own edge with the frames it holds in, so one pair can be "next to" in frames 0-14 and "behind" in 15-16. An edge is
-              kept if it is stated in >= 2 frames ('a behind b' and 'b in front of a' count as the same edge).
+              its own edge with the frames it holds in, so one pair can be "next to" in frames 0-14 and "under" in 15-16. An edge is
+              kept if it is stated in >= 2 frames ('a next to b' and 'b next to a' count as the same edge).
   M3 persist: a kept relation is filled in over frames where one of its objects was out of view, if it was stated just before and
               just after the gap.
 Output out/sg/<scene>/<variant>/: scene_graph.json (vertices + edges), frames/, crops/, metrics.json, review_queue.json, review/.
@@ -35,18 +35,10 @@ DUP_IOU = 0.7         # masks overlapping this much in one frame are duplicates
 M1_IOU = 0.5          # an M1 mask overlapping an unlinked detection this much is that detection
 MAX_CAND = 4          # M2 compares with at most this many earlier objects (most recently seen first): <= 5 images per call
 MIN_STATED = 2        # a relation is kept if the VLM states it in at least this many frames
-PRED = ["on", "under", "next to", "in front of", "behind", "inside"]
-HINT = ("chair, table, desk, sofa, bed, cabinet, shelf, bookshelf, door, window, curtain, picture, mirror, pillow, lamp, tv, box, bag, "
-        "books, toilet, sink, bathtub, refrigerator, counter, trash can, whiteboard, towel, clothes, night stand, dresser, paper")
-
-P_DET = ("Detect every distinct object and piece of furniture visible in this image, including small ones (not walls, floor or ceiling). "
-         "For each give a name (a short lowercase noun phrase for this instance, e.g. \"office chair\") and a type (its general category, a "
-         "singular lowercase noun, e.g. \"chair\"). {types}Give each object its own tight bounding box in coordinates normalised to 0-1000 "
-         "(x1,y1,x2,y2; origin top-left). Answer with a JSON list only: "
-         '[{{"name": "office chair", "type": "chair", "bbox_2d": [x1, y1, x2, y2]}}, ...]. One entry per object instance.')
-P_TYPES_SEEN = ("Types already used in this video: {seen}. Reuse one of these whenever it fits; do not make a new type for a variant of one "
-                "(an office chair is a chair). For other objects prefer one of: " + HINT + ". ")
-P_TYPES_NEW = "Prefer one of these types: " + HINT + ". "
+PRED = ["on", "under", "inside", "next to"]
+P_DET = ("List every object in this image, including walls, floor and ceiling. Give each one a short lowercase name and a tight bounding box "
+         "in coordinates normalised to 0-1000 (x1,y1,x2,y2; origin top-left). Answer with a JSON list only: "
+         '[{{"name": "chair", "bbox_2d": [x1, y1, x2, y2]}}, ...]. One entry per instance.')     # minimal prompt (2026-12-11); no type list, walls/floor/ceiling allowed
 P_MISS = ("Image 1 is a frame of a video of a room. Image 2 is the next frame; the camera may have moved. The objects tagged with numbers "
           "in image 1 were not found again in image 2 automatically. For each tagged object, say whether the same physical object is "
           "visible in image 2, and if it is, give its tight bounding box in image 2, normalised to 0-1000 (x1,y1,x2,y2; origin top-left). "
@@ -69,7 +61,6 @@ P_REL1 = ("The objects in this image are marked with numbered tags. Describe the
           "- under: the subject is below the object, beneath it (a chair pushed under a table, a bin under a desk).\n"
           "- inside: the subject is contained in the object (books inside a bookshelf, a cup inside a sink).\n"
           "- next to: the two are beside each other and close together (within about half a metre), at a similar height, neither on the other.\n"
-          "- in front of / behind: as seen from the camera.\n"
           "Do not relate objects that are far apart in the room, even if they look close in the image. State each pair once. Answer with a "
           'JSON list only: [{"s": 3, "p": "on", "o": 5}, ...] where s and o are tag numbers. Tags: ')
 REL_PROMPTS = {"v0": (P_REL, 800), "v1": (P_REL1, 1500)}
@@ -248,13 +239,13 @@ class Builder:
 
     # -- 1: detection
     def detect(self, i):
-        types = P_TYPES_SEEN.format(seen=", ".join(self.types)) if self.types else P_TYPES_NEW
         objs = []
-        for o in json_list(self.vlm("detect", [self.imgs[i]], P_DET.format(types=types), 3000)):
+        for o in json_list(self.vlm("detect", [self.imgs[i]], P_DET.format(), 3000)):
             if not isinstance(o, dict): continue
             bx = box_px(o.get("bbox_2d"))
-            ty = word(o.get("type")) or word(o.get("name")) or "object"
-            if bx is not None: objs.append((word(o.get("name")) or ty, ty, bx))
+            nm = word(o.get("name")) or word(o.get("label"))           # the VLM sometimes answers with "label" instead of "name"
+            ty = word(o.get("type")) or nm or "object"
+            if bx is not None: objs.append((nm or ty, ty, bx))
         ms = self.sam(self.imgs[i], np.stack([o[2] for o in objs])) if objs else []
         keep = []
         for m, (nm, ty, _) in zip(ms, objs):

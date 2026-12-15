@@ -1,7 +1,7 @@
 # flowgraph
 
 Scene graph from RGB video only (no depth or 3D at run time). For one ScanNet scene the pipeline outputs object nodes (label + identity)
-and relation edges (`on`, `under`, `inside`, `next to`, `in front of`, `behind`), each with the frames it holds in.
+and relation edges (`on`, `under`, `inside`, `next to`), each with the frames it holds in.
 
 ## Pipeline
 
@@ -74,7 +74,7 @@ By hand on a node (`idev -A CCR25016 -p gpu-a100-dev`): start the server as in `
 - `metrics.json` (ID counts, VLM calls, identity vs GT), `dump.json` + `masks.npz` (per-frame detections and raw relation statements)
 - `frames/`, `crops/` (last frame and crop of each object); `../vlm_cache.json` caches VLM answers, so reruns are fast
 
-`sg_relscore.py` reports precision, recall and F1 for on / under / inside / next to; front/behind depend on the camera and are only counted.
+`sg_relscore.py` reports precision, recall and F1 for on / under / inside / next to (front/behind are no longer used: they depend on the camera and could not be scored).
 
 ## Many scenes
 

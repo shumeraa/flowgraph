@@ -1,0 +1,47 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pipeline review</title>
+<style>
+:root{--bg:#f6f6f4;--card:#fff;--ink:#1d1d1b;--mut:#6a6a66;--line:#d9d9d4;--on:#1f5fbf;--bad:#b3372b;--warn:#a86500}
+@media(prefers-color-scheme:dark){:root{--bg:#191917;--card:#242422;--ink:#eee;--mut:#a5a5a0;--line:#3d3d3a;--on:#5b9bff;--bad:#ff8477;--warn:#f0ad4e}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+header{display:flex;gap:14px;align-items:center;flex-wrap:wrap;padding:10px 18px;border-bottom:1px solid var(--line);background:var(--card)}
+select,input{font:inherit;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}#name{width:130px}#save{margin-left:auto;color:var(--mut)}
+main{max-width:1440px;margin:auto;padding:14px 18px 40px}img{display:block;max-width:100%;max-height:66vh;border:1px solid var(--line);border-radius:6px}
+h1{font-size:19px;margin:4px 0 10px}h2{font-size:15px;margin:14px 0 6px}.r{display:flex;gap:8px;flex-wrap:wrap}
+button{font:inherit;padding:7px 14px;border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--ink);cursor:pointer}button:hover{border-color:var(--on)}button:focus-visible{outline:2px solid var(--on)}
+button.on{background:var(--on);color:var(--card);border-color:var(--on)}button.l{border:2px solid var(--warn);color:var(--warn)}button.x{border:2px solid var(--bad);color:var(--bad);text-decoration:line-through}
+nav{display:flex;gap:8px;margin-top:20px;align-items:center}small{color:var(--mut)}
+</style>
+<header><label>Set <select id="set"></select></label><label>Your name <input id="name" placeholder="optional"></label><span id="pos"></span><span id="save" role="status"></span></header><main id="m"></main>
+<script>
+const base=location.pathname.replace(/\/?$/,'/'),$=s=>document.querySelector(s);let S='',L=[],k=0,Q=Promise.resolve();
+const T={'1_baseline':'Baseline: mark everything that is wrong, then count what was missed','2_m1':'M1: missed objects','3_m2':'M2: returning objects','4_m3':'M3: relation gaps'};
+const YN=[['y','Yes (Y)'],['n','No (N)'],['u','Cannot tell (U)']],MAIN={'1_baseline':'missed_count','2_m1':'still_visible','3_m2':'same_as','4_m3':'still_true'};
+const who=()=>'name='+encodeURIComponent($('#name').value.trim());
+const done=c=>c.row[MAIN[c.kind]]!==''&&!(c.kind=='2_m1'&&c.info.found&&c.row.still_visible=='y'&&c.row.outline_correct==='');
+const el=(t,p={},...c)=>{const e=Object.assign(document.createElement(t),p);e.append(...c);return e};
+async function load(){await Q;S=$('#set').value;localStorage.rvset=S;localStorage.rvname=$('#name').value;L=await(await fetch(base+'sheet?set='+S+'&'+who())).json();k=Math.max(0,L.findIndex(c=>!done(c)));draw()}
+function save(c){const b=JSON.stringify({set:S,kind:c.kind,row:c.row}),u=base+'save?'+who();$('#save').textContent='saving…';
+ Q=Q.then(async()=>{try{const r=await fetch(u,{method:'POST',body:b});if(!r.ok)throw 0;$('#save').textContent='saved'}catch{$('#save').textContent='NOT SAVED: is the server still running?'}})}
+function put(c,f,v){c.row[f]=c.row[f]===v?'':v;if(f=='still_visible')c.row.outline_correct='';save(c);draw()}
+const list=(c,f)=>c.row[f].split(/[\s,;]+/).filter(Boolean),has=(c,f,v)=>list(c,f).includes(String(v));
+const flip=(c,f,v,on)=>{const s=list(c,f).filter(x=>x!=v);if(on)s.push(v);c.row[f]=s.join(' ')};
+const btns=(c,f,o)=>el('div',{className:'r'},...o.map(([v,t])=>el('button',{className:c.row[f]===v?'on':'',onclick:()=>put(c,f,v)},t)));
+function same(c,v){if(v=='none'||v=='u')return put(c,'same_as',v);flip(c,'same_as','none',false);flip(c,'same_as','u',false);flip(c,'same_as',v,!has(c,'same_as',v));c.row.same_as=list(c,'same_as').sort().join(' ');save(c);draw()}
+function draw(){const c=L[k],m=$('#m');if(!c)return;const src=base+'img/'+S+'/'+c.kind+'/';$('#pos').textContent=`${k+1} / ${L.length}   (${L.filter(done).length} done)`;
+ const shown=c.kind=='2_m1'&&c.row.still_visible!=='';m.replaceChildren(el('h1',{},T[c.kind]+'  ',el('small',{},c.kind+'/'+c.row.image)),el('img',{src:src+(shown?'m1_says/':'')+c.row.image,alt:'case picture'}));
+ if(c.kind=='1_baseline'){
+  m.append(el('h2',{},'Objects: click once = wrong name, twice = not a real object, bad outline or repeat'),el('div',{className:'r'},...c.info.objects.map(([t,n])=>{const w=has(c,'wrong_label',t),x=has(c,'not_an_object',t);
+   return el('button',{className:x?'x':w?'l':'',onclick:()=>{flip(c,'wrong_label',t,!w&&!x);flip(c,'not_an_object',t,w);save(c);draw()}},t+' '+n)})));
+  if(c.info.relations.length)m.append(el('h2',{},'Relations: click the wrong ones'),el('div',{className:'r'},...c.info.relations.map(([i,t])=>{const w=has(c,'wrong_relations',i);return el('button',{className:w?'x':'',onclick:()=>{flip(c,'wrong_relations',i,!w);save(c);draw()}},i+'  '+t)})));
+  m.append(el('h2',{},'How many obvious objects have no outline? (required)'),btns(c,'missed_count',[...Array(10).keys()].map(n=>[String(n),n==9?'9+':String(n)])));}
+ if(c.kind=='2_m1'){m.append(el('h2',{},'Is the red object still visible in the next frame?'),btns(c,'still_visible',YN));if(shown)m.append(c.info.found?el('h2',{},'M1 found it (green). Is the outline on the same object?'):el('p',{},'M1 did not add it. Go to the next one.'));if(shown&&c.info.found)m.append(btns(c,'outline_correct',YN));}
+ if(c.kind=='3_m2')m.append(el('h2',{},'Which earlier pictures show the same physical object? (pick all that do)'),el('div',{className:'r'},...[...[...'ABCD'].slice(0,c.info.n).map(x=>[x,x]),['none','None (N)'],['u','Cannot tell (U)']].map(([v,t])=>el('button',{className:has(c,'same_as',v)?'on':'',onclick:()=>same(c,v)},t))));
+ if(c.kind=='4_m3')m.append(el('h2',{},'Did the relation stay true during the gap? (No if it was never true, or the objects are not the same ones)'),btns(c,'still_true',YN));
+ m.append(el('nav',{},el('button',{onclick:()=>go(-1)},'← Back'),el('button',{onclick:()=>go(1)},'Next →'),el('input',{placeholder:'notes (optional)',ariaLabel:'notes',value:c.row.notes,style:'flex:1;max-width:480px',onchange:e=>{c.row.notes=e.target.value;save(c)}})));}
+function go(d){k=Math.min(L.length-1,Math.max(0,k+d));draw();scrollTo(0,0)}
+addEventListener('keydown',e=>{if(/INPUT|SELECT/.test(e.target.tagName)||e.ctrlKey||e.metaKey||e.altKey)return;const c=L[k],q=e.key.toLowerCase();if(!c)return;if(e.key=='ArrowRight')return go(1);if(e.key=='ArrowLeft')return go(-1);
+ if(c.kind=='1_baseline'&&/^\d$/.test(q))put(c,'missed_count',q);
+ if(c.kind=='3_m2'){const v={a:'A',b:'B',c:'C',d:'D',n:'none',u:'u'}[q];if(v&&'ABCD'.indexOf(v)<c.info.n)same(c,v)}
+ if(c.kind=='4_m3'&&/^[ynu]$/.test(q))put(c,'still_true',q);if(c.kind=='2_m1'&&/^[ynu]$/.test(q))put(c,c.row.still_visible!==''&&c.info.found?'outline_correct':'still_visible',q)});
+(async()=>{const s=await(await fetch(base+'sets')).json();$('#set').append(...s.map(x=>el('option',{},x)));$('#name').value=localStorage.rvname||'';if(s.includes(localStorage.rvset))$('#set').value=localStorage.rvset;$('#set').onchange=load;$('#name').onchange=load;load()})();
+</script></html>
