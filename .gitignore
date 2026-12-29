@@ -240,7 +240,11 @@ walkthrough
 # eval run outputs and example images (ScanNet frames)
 evals/*/out/
 evals/*/results/examples/
+evals/*/results_replica/examples/
 
 # slide decks and their images (contain ScanNet frames)
 slides/*.pptx
 slides/img/
+
+# README images (contain ScanNet or Replica frames: do not redistribute)
+docs/img/

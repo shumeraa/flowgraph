@@ -1,82 +1,144 @@
 # flowgraph
 
-Scene graph from RGB video only (no depth or 3D at run time). For one ScanNet scene the pipeline outputs object nodes (label + identity)
-and relation edges (`on`, `under`, `inside`, `next to`), each with the frames it holds in.
+**Scene graphs from plain RGB video, with no training.** Give it a video of a room. It returns the objects, one ID per object, and how they relate (`on`, `under`, `inside`, `next to`). It uses no depth, camera poses or 3D.
 
-## Pipeline
-
-Frames are sampled every 0.5 s (every 15th ScanNet frame). For each frame in order:
-
-1. **Detect**: a VLM (Qwen3.8-27B, served by vLLM) lists objects with a name, type and box; SAM 3 turns each box into a mask.
-2. **Track**: WAFT optical flow warps each earlier object's mask into the new frame; Hungarian matching on mask IoU keeps identities
-   (objects missing up to 3 frames are re-linked with one direct flow from their last-seen frame).
-3. **Relate**: each frame is drawn with ID tags and the VLM lists relations between tagged objects (prompt `v1`). An edge is kept if it is
-   stated in at least 2 frames.
-4. **Score** (optional): GT relations are derived from the ScanNet 3D annotations (`sg_gtrel.py`); the pipeline never sees them.
-
-Optional modifications M1/M2/M3 (missing-object recovery, VLM re-identification, relation persistence) are in `src/sg_pipeline.py` but
-off by default: on the dev scenes they gave no gain. See `docs/sg_pipeline.md` for them and the output format.
-
-## Layout
-
-```
-src/sg_pipeline.py        the pipeline (detect, track, relate, outputs)
-src/sn_common.py          ScanNet paths, GT 2D masks, label map      src/sn_flowlib.py   mask warping
-src/waft_flow.py          WAFT wrapper                               src/sg_gtrel.py     GT relations from 3D
-src/sg_relscore.py        relation precision / recall vs that GT     src/sg_round3.py    pooled scoring over dev/eval
-scripts/extract_frames.py .sens -> rgb/instance/label frames         scripts/run_scene.sh  one scene end to end (Slurm)
-splits/{dev,eval}.txt     20 dev scenes (tuning), 50 eval scenes (final numbers only)
-tests/                    CPU tests with a mock VLM, SAM and flow
+```mermaid
+flowchart LR
+  V["RGB video<br/>1 frame every 0.5 s"] --> D["<b>1. Detect</b><br/>Qwen3.8-27B (a VLM) names and boxes objects<br/>SAM 3 turns boxes into masks"]
+  D --> T["<b>2. Track</b><br/>WAFT optical flow moves old masks<br/>into the new frame; overlap keeps the ID"]
+  T --> R["<b>3. Relate</b><br/>Qwen3.8-27B states relations<br/>between the tagged objects"]
+  R --> G["<b>Scene graph</b><br/>relations stated in<br/>2 or more frames"]
 ```
 
-## Setup (Lonestar6)
+Here is one real frame going through it. The grey lines only help you see the room: they are the dataset's own object outlines, and the pipeline never sees them.
 
-Data and models are in `/work/11808/shumera/ls6/flowgraph_shared_resources` (`scannet/`, `models/waft/`, `hf_cache/`, `containers/`).
-Set `FLOWGRAPH_DATA=<dir>` to use another copy.
+![Boxes, masks and tracked IDs for one frame](docs/figures/pipeline.png)
+
+Nine of the 11 IDs carry over from the frame before. Book 225 was missed there and gets its ID back from one second earlier, and door 248 is new. The VLM then relates the tagged objects. These are its relations for this frame, without walls and books:
+
+```mermaid
+flowchart LR
+  P204([plant 204]) -- on --> P205([pot 205])
+  P204 -- next to --- T209([television 209])
+  P205 -- next to --- C210([cabinet 210])
+  P205 -- on --> F173([floor 173])
+  B199([bicycle 199]) -- on --> F173
+  C210 -- on --> F173
+  R206([rug 206]) -- on --> F173
+```
+
+## What we found
+
+- **Detection** is the solid part: the baseline finds 70% of the labelled objects in a frame, and 85% of its masks match something real. Every add-on finds more objects but has lower mask precision.
+- **Tracking** is reliable while an object stays in view or leaves for up to 1.5 s. After that, WAFT alone almost always gives it a new ID, so each object ends up with about 4 IDs. Appearance matching (DINOv2) fixes most of this but also merges different objects.
+- **The final graph** is hard to grade automatically. Some detection add-ons raise recall slightly, but none clearly raises precision, so the baseline is still our default.
+
+## Evaluation
+
+We grade each step separately, because a single score for the final graph hides which step failed. The test set is all 18 [Replica](https://github.com/facebookresearch/Replica-Dataset) scenes: 3,468 frames rendered along a walking path. Nothing was tuned on Replica. **Bold** marks the baseline. ▲ and ▼ mark a result better or worse than the baseline, where the 95% interval of the difference excludes zero.
+
+### 1. Detection (VLM + SAM)
+
+*Does it find the objects in a frame, and name them correctly?* 540 frames, 5,364 object views.
+
+![Objects found by the baseline and with WAFT fill](docs/figures/detection.png)
+
+*Green: found. Dashed red: missed. Purple: a mask that matches no object well enough to count. This frame was picked to show the effect, so the gain is larger than average.*
+
+| Method | Found | Mask precision | Right name | VLM calls per frame |
+|---|---|---|---|---|
+| **Baseline**: one VLM call, one SAM mask per box | **69.7%** | **84.7%** | **76.8%** | **1.0** |
+| + Recheck: ask the VLM about objects lost since the last frame | 75.1% ▲ | 79.7% ▼ | 75.2% ▼ | 1.9 |
+| + Second call: ask the VLM what it missed | 72.0% ▲ | 82.7% ▼ | 76.9% | 2.0 |
+| + Zoom tiles: ask again on 4 zoomed-in crops | 74.8% ▲ | 80.2% ▼ | 76.9% | 5.0 |
+| + WAFT fill: copy missed objects from the frames before and after | 77.3% ▲ | 75.2% ▼ | 75.2% ▼ | 1.0 |
+
+- **Found**: share of labelled objects covered by a mask with IoU above 0.5. IoU is overlap divided by combined area.
+- **Mask precision**: share of masks that match a labelled object, wall or floor.
+- **Right name**: share of found objects given the correct class.
+
+**Result:** WAFT fill finds the most objects at no extra VLM cost, but has the lowest mask precision.
+
+**Caveats:** objects under 1,500 pixels (0.5% of the image) are not counted as misses. A correct mask can count as wrong if Replica splits the object differently, for example a countertop and its cabinet. Names are compared after mapping them to 40 broad classes, and catch-all classes are skipped.
+
+### 2. Tracking (WAFT)
+
+*Does an object keep its ID?* All methods get the same detections. The hard case is an object that leaves the view and comes back, which happens 3,802 times.
+
+![A television that comes back, and two different sofas](docs/figures/tracking.png)
+
+*Top: the same television returns. The baseline splits it into two IDs, and DINOv2 reconnects it. Bottom: a different sofa appears. DINOv2 wrongly merges the two.*
+
+| Method | IDs per object | Purity | Right ID on return | Another object's ID on return |
+|---|---|---|---|---|
+| **Baseline**: WAFT, gaps up to 1.5 s | **3.92** | **96.5%** | **5.2%** | **2.6%** |
+| + Longer gap: WAFT, gaps up to 4 s | 3.59 ▲ | 94.0% ▼ | 16.0% ▲ | 4.9% ▼ |
+| + VLM re-ID: the VLM compares with earlier objects of the same type | 2.61 ▲ | 86.0% ▼ | 36.6% ▲ | 18.7% ▼ |
+| + DINOv2: take the ID of the most similar earlier object | 1.45 ▲ | 74.0% ▼ | 61.5% ▲ | 27.1% ▼ |
+| + DINOv2 + VLM: DINOv2 picks 4 candidates, the VLM decides | 1.77 ▲ | 81.8% ▼ | 55.8% ▲ | 22.8% ▼ |
+
+- **IDs per object**: how many IDs one real object gets. 1 is ideal.
+- **Purity**: share of an ID's masks that lie on its main object. Low purity means different objects were merged.
+- **Right ID on return**: the object gets its old ID back. Most other returns get a new ID, which splits the object but does not mix it up with another.
+
+The baseline's 5.2% depends almost entirely on how long the object was away:
+
+| Right ID on return | Away up to 1.5 s (230) | 2 to 4 s (533) | Over 4 s (3,039) |
+|---|---|---|---|
+| **Baseline** | **85.7%** | **0.2%** | **0.0%** |
+| + Longer gap | 83.5% | 76.9% | 0.2% |
+| + DINOv2 | 76.1% | 69.8% | 58.9% |
+
+**Result:** WAFT does its job over short gaps. Reconnecting objects after longer gaps needs appearance, and today that costs purity.
+
+**Caveats:** another 922 returns could not be scored because the object was not detected before or after. The walking path revisits rooms, so long absences are common. Six of the 18 scenes are the same apartment rearranged, and the intervals in sections 1 and 2 treat them as independent, so they are somewhat too narrow. The exception is purity, where the six count as one.
+
+### 3. Final scene graph
+
+*Are the relations correct?* **Read these numbers as a rough comparison between methods, not as true accuracy.**
+
+![Three graded relations](docs/figures/relations.png)
+
+*Top: what the pipeline said. Bottom: the Replica objects it was graded against. The bag does sit on the kitchen unit, but Replica makes the countertop a separate object, so the statement counts as wrong.*
+
+| Pipeline | Objects found | Relation precision | Relation recall | VLM calls per frame |
+|---|---|---|---|---|
+| **Baseline** | **81.7%** | **47.8%** | **23.2%** | **2.0** |
+| + Recheck | 84.5% ▲ | 43.9% ▼ | 26.7% ▲ | 2.9 |
+| + Second call | 83.6% ▲ | 48.4% | 24.0% | 3.0 |
+| + Zoom tiles | 84.9% ▲ | 47.8% | 24.8% ▲ | 6.0 |
+| + WAFT fill | 82.3% | 46.8% | 25.5% | 2.0 |
+| + Longer gap | 81.8% | 43.6% ▼ | 23.0% | 2.0 |
+| + VLM re-ID | 81.1% | 37.5% ▼ | 23.6% | 4.7 |
+| + DINOv2 | 71.9% ▼ | 24.9% ▼ | 20.4% ▼ | 2.0 |
+| + DINOv2 + VLM | 77.8% ▼ | 33.4% ▼ | 22.3% ▼ | 5.0 |
+
+- **Objects found**: share of the scene's objects that appear in the graph at least once.
+- **Relation precision**: share of the graph's scorable relations that are also in the ground truth.
+- **Relation recall**: share of related object pairs, seen together in some frame, that the graph gets right.
+
+**Result:** finding more objects raises recall by 1 to 3.5 points, clearly so only for Recheck and Zoom tiles. Zoom tiles does so at the same precision, but needs 3 times the VLM calls, and its precision falls from 32.8% to 29.1% if relations with unmatched objects count as wrong. Merging IDs lowers precision, because one wrong merge gives an object another object's relations.
+
+**Why this score is unreliable:**
+- **The ground truth is rules, not people.** Relations are computed from the 3D mesh. For example, `next to` means less than 0.5 m apart. A sensible statement can break a rule.
+- **Many "wrong" relations are arguable.** Claude, an AI assistant, checked 10 that were marked wrong: it judged 4 to be real mistakes, 4 grading problems and 2 debatable. No person has confirmed this, and 10 is too few to correct the score.
+- **About half of the relations (48%) cannot be scored,** mostly because an object in them has no match in the ground truth.
+- **The rules changed once.** We fixed the rules for rugs and potted plants after seeing results. Baseline precision was 45.1% before and 47.8% after.
+
+All 25 combinations of detection and tracking methods: [original rules](evals/graph_eval/results/replica.md), [revised rules](evals/graph_eval/results/replica_regrade.md). Full tables: [detection](evals/vlm_sam_eval/results_replica/results.md), [tracking](evals/permanence_eval/results_replica/results.md). Earlier results on ScanNet: [docs/scannet_eval.md](docs/scannet_eval.md).
+
+## Run it
+
+Written for the Lonestar6 cluster. Setup, options and output format are in [docs/running.md](docs/running.md).
 
 ```bash
-python3.10 -m venv .venv && source .venv/bin/activate
-pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cu126
-pip install -r requirements.txt
-git clone https://github.com/princeton-vl/WAFT third_party/WAFT   # code only; the checkpoint is $FLOWGRAPH_DATA/models/waft/waft_a1_recommended.pth
-python -m pytest tests                                            # CPU check, 18 tests, ~30 s
-```
+python3.10 -m venv .venv
+.venv/bin/pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cu126
+.venv/bin/pip install -r requirements.txt
+.venv/bin/python -m pytest tests               # CPU only, mock models
 
-You also need access to the gated `facebook/sam3` repo (already cached in `hf_cache`) and the vLLM container `containers/vllm-0.18.0.sif`.
-
-## Run one scene
-
-Scene names are in `splits/dev.txt` and `splits/eval.txt`. Extracted frames live in `scannet/extracted/<scene>/{rgb,instance,label}/`;
-a scene without them is extracted from its `.sens` automatically.
-
-```bash
 mkdir -p out
-sbatch scripts/run_scene.sh scene0318_00          # log: out/scene.<job id>.out
+sbatch scripts/run_scene.sh scene0318_00       # one ScanNet scene, start to finish
 ```
 
-The job uses the 3 GPUs of a `gpu-a100-dev` node (vLLM on GPUs 0,1; SAM 3 + WAFT on GPU 2) and runs, in `src/`:
-
-```bash
-python sg_pipeline.py scene0318_00 --human queue --variant rel --no-m1 --no-m2 --no-m3 --rel-prompts v1 --dump
-python sg_gtrel.py scene0318_00        # GT relations -> out/sg_gt2/scene0318_00.json
-python sg_relscore.py rel              # relation precision / recall for every scene in out/sg
-```
-
-Variations: `FLAGS="--rel-prompts v0,v1 --dump" sbatch scripts/run_scene.sh <scene> <variant>`; drop `--no-m*` to enable M1/M2/M3.
-A cold model load can take 1.5 to 70 min. Only one job per user runs at a time.
-
-By hand on a node (`idev -A CCR25016 -p gpu-a100-dev`): start the server as in `scripts/run_scene.sh`, then run the three commands above with
-`CUDA_VISIBLE_DEVICES=2`. The server URL is `VLM_URL` (default `http://localhost:8000/v1/chat/completions`).
-
-## Output: `out/sg/<scene>/<variant>/`
-
-- `scene_graph.json` (vertices; edges with `timesteps` / `observed`) and `graph.txt` (readable)
-- `metrics.json` (ID counts, VLM calls, identity vs GT), `dump.json` + `masks.npz` (per-frame detections and raw relation statements)
-- `frames/`, `crops/` (last frame and crop of each object); `../vlm_cache.json` caches VLM answers, so reruns are fast
-
-`sg_relscore.py` reports precision, recall and F1 for on / under / inside / next to (front/behind are no longer used: they depend on the camera and could not be scored).
-
-## Many scenes
-
-Run `scripts/run_scene.sh` per scene, then pool: `python src/sg_round3.py rel:v1` (dev) or `python src/sg_round3.py --split eval rel:v1`.
-Use eval for final numbers only. Extract a whole split with `python scripts/extract_frames.py splits/dev.txt`.
+Built on [Qwen](https://huggingface.co/Qwen), [SAM 3](https://huggingface.co/facebook/sam3), [WAFT](https://github.com/princeton-vl/WAFT) and [DINOv2](https://github.com/facebookresearch/dinov2).
