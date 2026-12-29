@@ -1,12 +1,12 @@
-"""README figures, drawn from the saved Replica runs. CPU only, a few seconds. Needs the Replica eval outputs under $FLOWGRAPH_DATA. Usage: FLOWGRAPH_DATASET=replica python docs/figures/make_figures.py [--photos]
-Default: masks on a plain background, written to docs/figures/. --photos: the same figures on the video frames, written to docs/img/, which git
-ignores because the Replica images are licensed. Prints the facts the README captions rely on."""
+"""README figures, drawn from the saved Replica runs. CPU only, a few seconds. Needs the Replica eval outputs under $FLOWGRAPH_DATA. Usage: FLOWGRAPH_DATASET=replica python docs/figures/make_figures.py [--no-photos]
+Writes docs/figures/*.jpg. --no-photos draws the masks on a plain background instead of the video frames. flow() uses the ScanNet slide images in slides/img/
+(slides/make_images.py). Prints the facts the README captions rely on."""
 import re, sys
 import figlib as L
 from figlib import *
 from sn_common import MIN_AREA, STRUCT, gt_ignore
 
-L.PHOTOS = "--photos" in sys.argv; OUT = ROOT / ("docs/img" if L.PHOTOS else "docs/figures"); OUT.mkdir(exist_ok=True)
+L.PHOTOS = "--no-photos" not in sys.argv; OUT = ROOT / "docs/figures"
 iou = lambda a, b: (a & b).sum() / max(1, (a | b).sum())
 J = lambda p: json.load(open(p))
 WALLS = ("wall", "floor", "ceiling")
@@ -37,7 +37,7 @@ def pipeline(s="frl_apartment_3", i0=52, i=53):
     b = tags(x.copy(), [(centre(m), n, col[t]) for t, n, m in now], 32); ids = tags(x, [(centre(m), str(t), col[t]) for t, n, m in now], 40); x = base(s, frames_of(s)[i0])
     for t, n, m in sorted(old, key=lambda d: -d[2].sum()): paint(x, m, col[t])
     prev = tags(x, [(centre(m), str(t), col[t]) for t, n, m in old], 40)
-    grid([[("1. The VLM names and boxes objects", INK, a), ("SAM 3 turns each box into a mask", INK, b)], [("2. IDs in the frame before", INK, prev), ("WAFT carries them into this frame", INK, ids)]], OUT / "pipeline.png")
+    grid([[("1. The VLM names and boxes objects", INK, a), ("SAM 3 turns each box into a mask", INK, b)], [("2. IDs in the frame before", INK, prev), ("WAFT carries them into this frame", INK, ids)]], OUT / "pipeline.jpg")
     E = [e for e in g["edges"] if i in e["observed"]]; print("kept IDs shared with the frame before:", sorted({t for t, _, _ in now} & {t for t, _, _ in old}), "new:", sorted({t for t, _, _ in now} - {t for t, _, _ in old}))
     for e in E: print("  ", name[e["source"]], e["source"], e["relation"], name[e["target"]], e["target"], "frames:", len(e["observed"]))
 
@@ -56,7 +56,7 @@ def detection(s="frl_apartment_3", f=34):
             if g not in hit: dashed(x, G[g], BAD)
         for m in false: paint(x, m, (150, 60, 190), 0.35, 4)
         t = title if ms is None else f"{title}: {len(hit)} of {len(O)}"; print("  ", t, "masks matching nothing:", len(false), "| found:", [obj[str(g)]["label"] for g in hit]); return t, INK, Image.fromarray(x)
-    grid([[panel(None, "Labelled objects"), panel(b, "Baseline"), panel(np.concatenate([b, e]), "+ WAFT fill")]], OUT / "detection.png", size=26)
+    grid([[panel(None, "Labelled objects"), panel(b, "Baseline"), panel(np.concatenate([b, e]), "+ WAFT fill")]], OUT / "detection.jpg", size=26)
 
 
 def tracking():
@@ -74,7 +74,7 @@ def tracking():
         gap = (j - i) / 2; same = what == "television"; w0, w1 = I["waft"]; d0, d1 = I["dino_60"]; assert w0 != w1 and d0 == d1 and same == (g == h)
         rows.append([(f"{what.capitalize()} leaves the view" if same else "One sofa", INK, p(i, a, d0, NEW)), (f"Back after {gap:.0f} s. Baseline: new ID" if same else f"Another, {gap:.0f} s later. Baseline: new ID", BAD if same else OK, p(j, b, w1, PAL[0])),
                      ("DINOv2: old ID, right" if same else "DINOv2: same ID, wrong", OK if same else BAD, p(j, b, d1, NEW))]); print("   baseline IDs", w0, w1)
-    grid(rows, OUT / "tracking.png", size=24)
+    grid(rows, OUT / "tracking.jpg", size=24)
 
 
 def relations():
@@ -86,7 +86,13 @@ def relations():
             x = base(s, p["frame"]); paint(x, ms[1], PAL[3], 0.35); paint(x, ms[0], NEW, 0.6)
             out.append((title, c if out is top else MUTE, tags(x, [(centre(ms[1]), names[1], PAL[3]), (centre(ms[0]), names[0], NEW)], 40)))
         print("relation", n, s, p["frame"], p["said"], p["ok"], p["truth"], "gap", p["gap"])
-    grid([top, bot], OUT / "relations.png", size=20)
+    grid([top, bot], OUT / "relations.jpg", size=20)
 
 
-if __name__ == "__main__": pipeline(); detection(); tracking(); relations()
+def flow():
+    """WAFT on a ScanNet pair, from the slide images: IDs in one frame, the flow, the moved masks (filled) over the new masks (white outline)"""
+    I = [Image.open(ROOT / "slides/img" / f"{n}.jpg").convert("RGB") for n in ("ids_012", "flow_012", "warp_013")]
+    grid([[(t, INK, im) for t, im in zip(("IDs in one frame", "WAFT: where each pixel moves", "Moved masks over the new masks"), I)]], OUT / "flow.jpg", size=26)
+
+
+if __name__ == "__main__": flow(); pipeline(); detection(); tracking(); relations()

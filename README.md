@@ -10,11 +10,11 @@ flowchart LR
   R --> G["<b>Scene graph</b><br/>relations stated in<br/>2 or more frames"]
 ```
 
-Here is one real frame going through it. The grey lines only help you see the room: they are the dataset's own object outlines, and the pipeline never sees them.
+Here is one real frame going through it, from Replica:
 
-![Boxes, masks and tracked IDs for one frame](docs/figures/pipeline.png)
+![Boxes, masks and tracked IDs for one frame](docs/figures/pipeline.jpg)
 
-Nine of the 11 IDs carry over from the frame before. Book 225 was missed there and gets its ID back from one second earlier, and door 248 is new. The VLM then relates the tagged objects. These are its relations for this frame, without walls and books:
+Nine of the 11 IDs carry over from the frame before. Book 225 was missed there and gets its ID back from one second earlier, and 248 is new: a dark blind that the VLM calls a door. The VLM then relates the tagged objects. These are its relations for this frame, without walls and books:
 
 ```mermaid
 flowchart LR
@@ -41,7 +41,7 @@ We grade each step separately, because a single score for the final graph hides 
 
 *Does it find the objects in a frame, and name them correctly?* 540 frames, 5,364 object views.
 
-![Objects found by the baseline and with WAFT fill](docs/figures/detection.png)
+![Objects found by the baseline and with WAFT fill](docs/figures/detection.jpg)
 
 *Green: found. Dashed red: missed. Purple: a mask that matches no object well enough to count. This frame was picked to show the effect, so the gain is larger than average.*
 
@@ -65,7 +65,15 @@ We grade each step separately, because a single score for the final graph hides 
 
 *Does an object keep its ID?* All methods get the same detections. The hard case is an object that leaves the view and comes back, which happens 3,802 times.
 
-![A television that comes back, and two different sofas](docs/figures/tracking.png)
+WAFT predicts where every pixel moves between two frames. We move each old mask along with it, and the new mask that overlaps it most takes over its ID:
+
+![WAFT moves the masks of one frame onto the next](docs/figures/flow.jpg)
+
+*A ScanNet office. Right: the moved masks (filled) land on the masks SAM 3 found in the new frame (white outlines).*
+
+When an object is gone for too long, there is no mask left to move:
+
+![A television that comes back, and two different sofas](docs/figures/tracking.jpg)
 
 *Top: the same television returns. The baseline splits it into two IDs, and DINOv2 reconnects it. Bottom: a different sofa appears. DINOv2 wrongly merges the two.*
 
@@ -97,7 +105,7 @@ The baseline's 5.2% depends almost entirely on how long the object was away:
 
 *Are the relations correct?* **Read these numbers as a rough comparison between methods, not as true accuracy.**
 
-![Three graded relations](docs/figures/relations.png)
+![Three graded relations](docs/figures/relations.jpg)
 
 *Top: what the pipeline said. Bottom: the Replica objects it was graded against. The bag does sit on the kitchen unit, but Replica makes the countertop a separate object, so the statement counts as wrong.*
 
@@ -140,5 +148,12 @@ python3.10 -m venv .venv
 mkdir -p out
 sbatch scripts/run_scene.sh scene0318_00       # one ScanNet scene, start to finish
 ```
+
+## Credits
+
+The pictures show rooms from two research datasets, with our masks and labels drawn on top. The Replica frames are our own renders of its 3D scans.
+
+- **Replica**: Straub et al., [The Replica Dataset: A Digital Replica of Indoor Spaces](https://arxiv.org/abs/1906.05797), 2019.
+- **ScanNet**: Dai et al., [ScanNet: Richly-annotated 3D Reconstructions of Indoor Scenes](https://arxiv.org/abs/1702.04405), CVPR 2017.
 
 Built on [Qwen](https://huggingface.co/Qwen), [SAM 3](https://huggingface.co/facebook/sam3), [WAFT](https://github.com/princeton-vl/WAFT) and [DINOv2](https://github.com/facebookresearch/dinov2).

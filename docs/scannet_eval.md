@@ -1,6 +1,6 @@
 # Earlier evaluation on ScanNet
 
-The README before the switch to Replica. Its pictures are left out because ScanNet images may not be redistributed.
+The README before the switch to Replica. Its pictures are left out.
 
 Turn an RGB video of a room into a scene graph: object nodes (a label and one ID per physical object) and relation edges
 (`on`, `under`, `inside`, `next to`), each with the frames it holds in. No training, no depth and no 3D at run time.

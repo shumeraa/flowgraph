@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[2]; sys.path.insert(0, str(ROOT / "src")
 from sn_common import H, SN, W, frames_of, gt, rgb
 
 cv2.setNumThreads(1)
-PHOTOS = False; S = 2                                   # S: drawing scale
+PHOTOS = True; S = 2                                    # S: drawing scale
 INK, MUTE, LINE, PAPER = (28, 32, 38), (105, 112, 122), (205, 210, 217), (247, 248, 250)
 OK, BAD, NEW = (0, 135, 110), (205, 55, 60), (35, 105, 215)
 PAL = [(230, 120, 30), (0, 140, 130), (120, 80, 210), (200, 45, 140), (30, 125, 210), (110, 150, 30), (215, 55, 55), (150, 105, 60), (20, 100, 70), (75, 90, 170), (190, 150, 0), (90, 90, 90)]
@@ -70,4 +70,4 @@ def grid(rows, path, width=1800, gap=28, head=46, size=30):
         out.append(y)
     H_ = sum(o.height for o in out) + gap * (len(out) - 1); z = Image.new("RGB", (width, H_), (255, 255, 255)); y = 0
     for o in out: z.paste(o, (0, y)); y += o.height + gap
-    z.save(path, optimize=True); print(path, z.size, Path(path).stat().st_size // 1024, "KB")
+    z.save(path, quality=90); print(path, z.size, Path(path).stat().st_size // 1024, "KB")
