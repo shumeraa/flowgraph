@@ -19,7 +19,7 @@ def biou(a, b):
 def pipeline(s="frl_apartment_3", i0=47, i=53):
     D = SN / "out/graphs/base+waft" / s; fr = J(D / "dump.json")["frames"]; z = np.load(D / "masks.npz"); g = J(D / "scene_graph.json"); name = {v["id"]: v["name"] for v in g["vertices"]}
     dets = lambda k, also=(): [(d["track"], d["name"], unpack(z[f"{k}_{n}"])) for n, d in enumerate(fr[k]["dets"]) if d["track"] in also or d["kept"] and d["name"] not in WALLS]
-    now = dets(i); old = dets(i0, {t for t, _, _ in now}); order = [t for t, _, _ in now] + [t for t, _, _ in old if t not in {t for t, _, _ in now}]; col = {t: PAL[k % len(PAL)] if k < len(now) else (110, 116, 126) for k, t in enumerate(order)}   # grey: not in this frame
+    now = dets(i); old = dets(i0, {t for t, _, _ in now}); order = [t for t, _, _ in now] + [t for t, _, _ in old if t not in {t for t, _, _ in now}]; col = {t: PAL[k % len(PAL)] for k, t in enumerate(order)}; both = {t for t, _, _ in now} & {t for t, _, _ in old}   # c and d show only the objects tracked in both
     box = {t: bbox(m) for t, _, m in now}; best = (0, None)
     for l in open(SN / "evals/vlm_sam_eval" / s / "vlm.jsonl"):                  # the VLM answer of this frame = the one whose boxes fit the masks
         if '"detect"' not in l: continue
@@ -33,11 +33,14 @@ def pipeline(s="frl_apartment_3", i0=47, i=53):
         cv2.rectangle(x, p, q, col[t], 5); T.append((((p[0] + q[0]) / 2, p[1]), n, col[t]))
     a = tags(x, T, 32); x = base(s, frames_of(s)[i])
     for t, n, m in sorted(now, key=lambda d: -d[2].sum()): paint(x, m, col[t])
-    b = tags(x.copy(), [(centre(m), n, col[t]) for t, n, m in now], 32); ids = tags(x, [(centre(m), str(t), col[t]) for t, n, m in now], 40); x = base(s, frames_of(s)[i0])
-    for t, n, m in sorted(old, key=lambda d: -d[2].sum()): paint(x, m, col[t])
-    prev = tags(x, [(centre(m), str(t), col[t]) for t, n, m in old], 40)
+    b = tags(x, [(centre(m), n, col[t]) for t, n, m in now], 32)
+    def shared(k, D):
+        x = base(s, frames_of(s)[k]); D = [d for d in D if d[0] in both]
+        for t, n, m in sorted(D, key=lambda d: -d[2].sum()): paint(x, m, col[t])
+        return tags(x, [(centre(m), str(t), col[t]) for t, n, m in D], 40)
+    ids, prev = shared(i, now), shared(i0, old)
     grid([[("a. The VLM names and boxes objects", INK, a), ("b. SAM 3 turns each box into a mask", INK, b)], [("c. An earlier frame", INK, prev), ("d. This frame: same object, same ID", INK, ids)]],
-         OUT / "pipeline.jpg", bands=("Step 1. Detect: find the objects in this frame", "Step 2. Track: WAFT carries the IDs over from earlier frames"))
+         OUT / "walkthrough.jpg", bands=("Step 1. Detect: find the objects in this frame", "Step 2. Track: WAFT carries the IDs over from earlier frames"))
     E = [e for e in g["edges"] if i in e["observed"]]; print("kept IDs shared with the frame before:", sorted({t for t, _, _ in now} & {t for t, _, _ in old}), "new:", sorted({t for t, _, _ in now} - {t for t, _, _ in old}))
     for e in E: print("  ", name[e["source"]], e["source"], e["relation"], name[e["target"]], e["target"], "frames:", len(e["observed"]))
 
