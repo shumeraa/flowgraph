@@ -1,6 +1,5 @@
 """README figures, drawn from the saved Replica runs. CPU only, a few seconds. Needs the Replica eval outputs under $FLOWGRAPH_DATA. Usage: FLOWGRAPH_DATASET=replica python docs/figures/make_figures.py [--no-photos]
-Writes docs/figures/*.jpg. --no-photos draws the masks on a plain background instead of the video frames. flow() uses the ScanNet slide images in slides/img/
-(slides/make_images.py). Prints the facts the README captions rely on."""
+Writes docs/figures/*.jpg. --no-photos draws the masks on a plain background instead of the video frames. flow() reads the flow saved by save_flow.py. Prints the facts the README captions rely on."""
 import re, sys
 import figlib as L
 from figlib import *
@@ -37,7 +36,8 @@ def pipeline(s="frl_apartment_3", i0=52, i=53):
     b = tags(x.copy(), [(centre(m), n, col[t]) for t, n, m in now], 32); ids = tags(x, [(centre(m), str(t), col[t]) for t, n, m in now], 40); x = base(s, frames_of(s)[i0])
     for t, n, m in sorted(old, key=lambda d: -d[2].sum()): paint(x, m, col[t])
     prev = tags(x, [(centre(m), str(t), col[t]) for t, n, m in old], 40)
-    grid([[("1. The VLM names and boxes objects", INK, a), ("SAM 3 turns each box into a mask", INK, b)], [("2. IDs in the frame before", INK, prev), ("WAFT carries them into this frame", INK, ids)]], OUT / "pipeline.jpg")
+    grid([[("a. The VLM names and boxes objects", INK, a), ("b. SAM 3 turns each box into a mask", INK, b)], [("c. Half a second earlier", INK, prev), ("d. This frame: same object, same ID", INK, ids)]],
+         OUT / "pipeline.jpg", bands=("Step 1. Detect: find the objects in this frame", "Step 2. Track: WAFT carries the IDs over from the frame before"))
     E = [e for e in g["edges"] if i in e["observed"]]; print("kept IDs shared with the frame before:", sorted({t for t, _, _ in now} & {t for t, _, _ in old}), "new:", sorted({t for t, _, _ in now} - {t for t, _, _ in old}))
     for e in E: print("  ", name[e["source"]], e["source"], e["relation"], name[e["target"]], e["target"], "frames:", len(e["observed"]))
 
@@ -89,10 +89,26 @@ def relations():
     grid([top, bot], OUT / "relations.jpg", size=20)
 
 
-def flow():
-    """WAFT on a ScanNet pair, from the slide images: IDs in one frame, the flow, the moved masks (filled) over the new masks (white outline)"""
-    I = [Image.open(ROOT / "slides/img" / f"{n}.jpg").convert("RGB") for n in ("ids_012", "flow_012", "warp_013")]
-    grid([[(t, INK, im) for t, im in zip(("IDs in one frame", "WAFT: where each pixel moves", "Moved masks over the new masks"), I)]], OUT / "flow.jpg", size=26)
+def flow(s="frl_apartment_3", i=52):
+    """how WAFT carries IDs: masks in one frame, the flow (save_flow.py), the moved masks (filled) over the next frame's masks (white outline)"""
+    from sn_flowlib import splat
+    D = SN / "out/graphs/base+waft" / s; fr = J(D / "dump.json")["frames"]; z = np.load(D / "masks.npz"); fl = np.load(ROOT / "out/readme_fig/flow_frl3_52.npz")["flow"].astype(np.float32); fs = frames_of(s)
+    get = lambda k: {d["track"]: unpack(z[f"{k}_{n}"]) for n, d in enumerate(fr[k]["dets"])}
+    A, B = get(i), get(i + 1); ids = [t for t in (209, 204, 205, 199, 210, 206) if t in A and t in B]; col = dict(zip(ids, PAL)); M = {t: splat(A[t], fl) for t in ids}
+    print("flow: IoU of moved and new mask", {t: round(float(iou(M[t], B[t])), 2) for t in ids}, "without WAFT", {t: round(float(iou(A[t], B[t])), 2) for t in ids})
+    x = base(s, fs[i])
+    for t in ids: paint(x, A[t], col[t])
+    a = tags(x, [(centre(A[t]), str(t), col[t]) for t in ids], 44); x = base(s, fs[i])
+    for v in range(30, H, 60):
+        for u in range(30, W, 60):
+            p = (u * S, v * S); e = tuple(int(round(q)) for q in ((u + fl[0, v, u]) * S, (v + fl[1, v, u]) * S)); n = max(1, np.hypot(*fl[:, v, u]) * S)
+            for c, w in (((0, 0, 0), 9), ((255, 190, 60), 5)): cv2.arrowedLine(x, p, e, c, w, cv2.LINE_AA, tipLength=min(.5, 20 / n))
+    b = Image.fromarray(x); x = base(s, fs[i + 1])
+    for t in ids: paint(x, M[t], col[t], width=1)
+    for c, w in (((0, 0, 0), 9), ((255, 255, 255), 5)):
+        for t in ids: paint(x, B[t], c, width=w, filled=False)
+    c = tags(x, [(centre(M[t]), str(t), col[t]) for t in ids], 44)
+    grid([[("IDs in one frame", INK, a), ("WAFT: where each pixel moves", INK, b), ("Next frame: moved masks fit", INK, c)]], OUT / "flow.jpg", size=26)
 
 
 if __name__ == "__main__": flow(); pipeline(); detection(); tracking(); relations()

@@ -1,6 +1,6 @@
 # VLM + SAM eval: 18 scenes, 540 frames, 5364 GT object views (3951 with a countable label)
 
-Percent, with 95% CI (bootstrap over scenes). Only annotated ScanNet objects count; extra predictions are ignored.
+Percent, with 95% CI (bootstrap over scenes). Only annotated Replica objects count; extra predictions are ignored.
 
 | Arm | Found + correct label | Found | Label accuracy | Mask IoU of found | VLM calls/frame | s/frame* |
 |---|---|---|---|---|---|---|

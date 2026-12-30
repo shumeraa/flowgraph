@@ -1,6 +1,6 @@
 # Object permanence eval: 18 scenes, 3468 frames, 3802 returns
 
-95% CI in brackets (bootstrap over scenes). 922 more returns could not be scored because VLM + SAM missed the object before or after. DINOv2 threshold 0.60, picked on 0 dev scenes. Only annotated ScanNet objects count.
+95% CI in brackets (bootstrap over scenes). 922 more returns could not be scored because VLM + SAM missed the object before or after. DINOv2 threshold 0.60, picked on 0 dev scenes. Only annotated Replica objects count.
 
 ## Returns (percent)
 

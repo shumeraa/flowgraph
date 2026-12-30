@@ -13,11 +13,15 @@ flowchart TD
   V --> D --> T --> R --> G
 ```
 
-Here is one real frame going through it, from Replica:
+### One frame, step by step
 
-![Boxes, masks and tracked IDs for one frame](docs/figures/pipeline.jpg)
+This is a real frame from a [Replica](https://github.com/facebookresearch/Replica-Dataset) apartment. Follow the pictures from **a** to **d**. Pictures a, b and d show the same frame, and c shows the frame half a second earlier.
 
-Nine of the 11 IDs carry over from the frame before. Book 225 was missed there and gets its ID back from one second earlier, and 248 is new: a dark blind that the VLM calls a door. The VLM then relates the tagged objects. These are its relations for this frame, without walls and books:
+![Steps a to d: boxes, masks, earlier IDs, IDs carried over](docs/figures/pipeline.jpg)
+
+- **Step 1, Detect.** The VLM looks at the frame, then names and boxes each object (a). SAM 3 turns each box into an exact mask (b).
+- **Step 2, Track.** Half a second earlier, the objects already had IDs (c). WAFT moves those masks into the current frame, so the same object keeps the same ID and colour (d). Here 9 of the 11 IDs carry over directly. Book 225 was missed in c and gets its ID back from one second earlier. 248 is new: a dark blind that the VLM calls a door.
+- **Step 3, Relate.** The VLM sees the frame with its IDs and states how the objects relate. The result for this frame, without walls and books:
 
 ```mermaid
 flowchart LR
@@ -30,31 +34,51 @@ flowchart LR
   R206([rug 206]) -- on --> F173
 ```
 
+## What we tested
+
+The **baseline** is the pipeline described above, with nothing added: one VLM call to detect, SAM 3 for the masks, WAFT to track, and one VLM call to relate. An object that goes missing can get its ID back for up to 1.5 s.
+
+We then tried eight **experimental methods**. Each one changes a single step and keeps the rest of the baseline:
+
+| Step | Experimental method | What it adds |
+|---|---|---|
+| Detect | **Recheck** | asks the VLM about objects lost since the last frame |
+| Detect | **Second call** | asks the VLM what it missed |
+| Detect | **Zoom tiles** | asks the VLM again on 4 zoomed-in crops |
+| Detect | **WAFT fill** | copies missed objects from the frames before and after |
+| Track | **Longer gap** | WAFT can give an ID back for up to 4 s instead of 1.5 s |
+| Track | **VLM re-ID** | the VLM compares a new object with earlier ones of the same type |
+| Track | **DINOv2** | a new object takes the ID of the most similar-looking earlier object |
+| Track | **DINOv2 + VLM** | DINOv2 picks 4 candidates and the VLM decides |
+
 ## What we found
 
-- **Detection** is the solid part: the baseline finds 70% of the labelled objects in a frame, and 85% of its masks match something real. Every add-on finds more objects but has lower mask precision.
-- **Tracking** is reliable while an object stays in view or leaves for up to 1.5 s. After that, WAFT alone almost always gives it a new ID, so each object ends up with about 4 IDs. Appearance matching (DINOv2) fixes most of this but also merges different objects.
-- **The final graph** is hard to grade automatically. Some detection add-ons raise recall slightly, but none clearly raises precision, so the baseline is still our default.
+- **Detection** is the solid part: the baseline finds 70% of the labelled objects in a frame, and 85% of its masks match something real. Every experimental detection method finds more objects but has lower mask precision.
+- **Tracking** is reliable while an object stays in view or leaves for up to 1.5 s. After that, the baseline almost always gives it a new ID, so each object ends up with about 4 IDs. The experimental DINOv2 method fixes most of this but also merges different objects.
+- **The final graph** is hard to grade automatically. Some experimental methods raise recall slightly, but none clearly raises precision, so the baseline is still our default.
 
 ## Evaluation
 
-We grade each step separately, because a single score for the final graph hides which step failed. The test set is all 18 [Replica](https://github.com/facebookresearch/Replica-Dataset) scenes: 3,468 frames rendered along a walking path. Nothing was tuned on Replica. **Bold** marks the baseline. ▲ and ▼ mark a result better or worse than the baseline, where the 95% interval of the difference excludes zero.
+We grade the baseline and every experimental method on the same video. Each step gets its own grade, because a single score for the final graph hides which step failed. The test set is all 18 Replica scenes: 3,468 frames rendered along a walking path. Nothing was tuned on these scenes.
+
+In every table, the baseline is the **bold** first row and the experimental methods are below it. ▲ means clearly better than the baseline and ▼ clearly worse (the 95% interval of the difference excludes zero). No mark means no clear difference.
 
 ### 1. Detection (VLM + SAM)
 
 *Does it find the objects in a frame, and name them correctly?* 540 frames, 5,364 object views.
 
-![Objects found by the baseline and with WAFT fill](docs/figures/detection.jpg)
+![Objects found by the baseline and by the experimental WAFT fill](docs/figures/detection.jpg)
 
 *Green: found. Dashed red: missed. Purple: a mask that matches no object well enough to count. This frame was picked to show the effect, so the gain is larger than average.*
 
 | Method | Found | Mask precision | Right name | VLM calls per frame |
 |---|---|---|---|---|
-| **Baseline**: one VLM call, one SAM mask per box | **69.7%** | **84.7%** | **76.8%** | **1.0** |
-| + Recheck: ask the VLM about objects lost since the last frame | 75.1% ▲ | 79.7% ▼ | 75.2% ▼ | 1.9 |
-| + Second call: ask the VLM what it missed | 72.0% ▲ | 82.7% ▼ | 76.9% | 2.0 |
-| + Zoom tiles: ask again on 4 zoomed-in crops | 74.8% ▲ | 80.2% ▼ | 76.9% | 5.0 |
-| + WAFT fill: copy missed objects from the frames before and after | 77.3% ▲ | 75.2% ▼ | 75.2% ▼ | 1.0 |
+| **Baseline** | **69.7%** | **84.7%** | **76.8%** | **1.0** |
+| *Experimental:* | | | | |
+| + Recheck | 75.1% ▲ | 79.7% ▼ | 75.2% ▼ | 1.9 |
+| + Second call | 72.0% ▲ | 82.7% ▼ | 76.9% | 2.0 |
+| + Zoom tiles | 74.8% ▲ | 80.2% ▼ | 76.9% | 5.0 |
+| + WAFT fill | 77.3% ▲ | 75.2% ▼ | 75.2% ▼ | 1.0 |
 
 - **Found**: share of labelled objects covered by a mask with IoU above 0.5. IoU is overlap divided by combined area.
 - **Mask precision**: share of masks that match a labelled object, wall or floor.
@@ -66,13 +90,13 @@ We grade each step separately, because a single score for the final graph hides 
 
 ### 2. Tracking (WAFT)
 
-*Does an object keep its ID?* All methods get the same detections. The hard case is an object that leaves the view and comes back, which happens 3,802 times.
+*Does an object keep its ID?* The baseline and the experimental tracking methods all get the same detections. The hard case is an object that leaves the view and comes back, which happens 3,802 times.
 
-WAFT predicts where every pixel moves between two frames. We move each old mask along with it, and the new mask that overlaps it most takes over its ID:
+The baseline tracks with WAFT, which predicts where every pixel moves between two frames. We move each old mask along with it, and the new mask that overlaps it most takes over its ID:
 
 ![WAFT moves the masks of one frame onto the next](docs/figures/flow.jpg)
 
-*A ScanNet office. Right: the moved masks (filled) land on the masks SAM 3 found in the new frame (white outlines).*
+*Left: the IDs in one frame. Middle: the motion WAFT predicts; the arrows fan out because the camera walks forward. Right: the next frame, where the moved masks (filled) land on the new masks from SAM 3 (white outlines).*
 
 When an object is gone for too long, there is no mask left to move:
 
@@ -82,11 +106,12 @@ When an object is gone for too long, there is no mask left to move:
 
 | Method | IDs per object | Purity | Right ID on return | Another object's ID on return |
 |---|---|---|---|---|
-| **Baseline**: WAFT, gaps up to 1.5 s | **3.92** | **96.5%** | **5.2%** | **2.6%** |
-| + Longer gap: WAFT, gaps up to 4 s | 3.59 ▲ | 94.0% ▼ | 16.0% ▲ | 4.9% ▼ |
-| + VLM re-ID: the VLM compares with earlier objects of the same type | 2.61 ▲ | 86.0% ▼ | 36.6% ▲ | 18.7% ▼ |
-| + DINOv2: take the ID of the most similar earlier object | 1.45 ▲ | 74.0% ▼ | 61.5% ▲ | 27.1% ▼ |
-| + DINOv2 + VLM: DINOv2 picks 4 candidates, the VLM decides | 1.77 ▲ | 81.8% ▼ | 55.8% ▲ | 22.8% ▼ |
+| **Baseline** | **3.92** | **96.5%** | **5.2%** | **2.6%** |
+| *Experimental:* | | | | |
+| + Longer gap | 3.59 ▲ | 94.0% ▼ | 16.0% ▲ | 4.9% ▼ |
+| + VLM re-ID | 2.61 ▲ | 86.0% ▼ | 36.6% ▲ | 18.7% ▼ |
+| + DINOv2 | 1.45 ▲ | 74.0% ▼ | 61.5% ▲ | 27.1% ▼ |
+| + DINOv2 + VLM | 1.77 ▲ | 81.8% ▼ | 55.8% ▲ | 22.8% ▼ |
 
 - **IDs per object**: how many IDs one real object gets. 1 is ideal.
 - **Purity**: share of an ID's masks that lie on its main object. Low purity means different objects were merged.
@@ -97,6 +122,7 @@ The baseline's 5.2% depends almost entirely on how long the object was away:
 | Right ID on return | Away up to 1.5 s (230) | 2 to 4 s (533) | Over 4 s (3,039) |
 |---|---|---|---|
 | **Baseline** | **85.7%** | **0.2%** | **0.0%** |
+| *Experimental:* | | | |
 | + Longer gap | 83.5% | 76.9% | 0.2% |
 | + DINOv2 | 76.1% | 69.8% | 58.9% |
 
@@ -115,6 +141,7 @@ The baseline's 5.2% depends almost entirely on how long the object was away:
 | Pipeline | Objects found | Relation precision | Relation recall | VLM calls per frame |
 |---|---|---|---|---|
 | **Baseline** | **81.7%** | **47.8%** | **23.2%** | **2.0** |
+| *Experimental:* | | | | |
 | + Recheck | 84.5% ▲ | 43.9% ▼ | 26.7% ▲ | 2.9 |
 | + Second call | 83.6% ▲ | 48.4% | 24.0% | 3.0 |
 | + Zoom tiles | 84.9% ▲ | 47.8% | 24.8% ▲ | 6.0 |
@@ -136,7 +163,7 @@ The baseline's 5.2% depends almost entirely on how long the object was away:
 - **About half of the relations (48%) cannot be scored,** mostly because an object in them has no match in the ground truth.
 - **The rules changed once.** We fixed the rules for rugs and potted plants after seeing results. Baseline precision was 45.1% before and 47.8% after.
 
-All 25 combinations of detection and tracking methods: [original rules](evals/graph_eval/results/replica.md), [revised rules](evals/graph_eval/results/replica_regrade.md). Full tables: [detection](evals/vlm_sam_eval/results_replica/results.md), [tracking](evals/permanence_eval/results_replica/results.md). Earlier results on ScanNet: [docs/scannet_eval.md](docs/scannet_eval.md).
+All 25 combinations of detection and tracking methods: [original rules](evals/graph_eval/results/replica.md), [revised rules](evals/graph_eval/results/replica_regrade.md). Full tables: [detection](evals/vlm_sam_eval/results_replica/results.md), [tracking](evals/permanence_eval/results_replica/results.md).
 
 ## Run it
 
@@ -147,16 +174,12 @@ python3.10 -m venv .venv
 .venv/bin/pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cu126
 .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m pytest tests               # CPU only, mock models
-
-mkdir -p out
-sbatch scripts/run_scene.sh scene0318_00       # one ScanNet scene, start to finish
 ```
 
 ## Credits
 
-The pictures show rooms from two research datasets, with our masks and labels drawn on top. The Replica frames are our own renders of its 3D scans.
+All pictures and results use the Replica dataset. The frames are our own renders of its 3D scans, with our masks and labels drawn on top.
 
 - **Replica**: Straub et al., [The Replica Dataset: A Digital Replica of Indoor Spaces](https://arxiv.org/abs/1906.05797), 2019.
-- **ScanNet**: Dai et al., [ScanNet: Richly-annotated 3D Reconstructions of Indoor Scenes](https://arxiv.org/abs/1702.04405), CVPR 2017.
 
 Built on [Qwen](https://huggingface.co/Qwen), [SAM 3](https://huggingface.co/facebook/sam3), [WAFT](https://github.com/princeton-vl/WAFT) and [DINOv2](https://github.com/facebookresearch/dinov2).
