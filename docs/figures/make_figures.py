@@ -92,26 +92,27 @@ def relations():
     grid([top, bot], OUT / "relations.jpg", size=20)
 
 
-def flow(s="frl_apartment_3", i=52):
-    """how WAFT carries IDs: masks in one frame, the flow (save_flow.py), the moved masks (filled) over the next frame's masks (white outline)"""
+def flow(s="office_2", i=7, j=9, out="motion.jpg"):
+    """how WAFT carries IDs: masks in one frame, the flow (save_flow.py), the moved masks (filled) over the later frame's masks (white outline)"""
     from sn_flowlib import splat
-    D = SN / "out/graphs/base+waft" / s; fr = J(D / "dump.json")["frames"]; z = np.load(D / "masks.npz"); fl = np.load(ROOT / "out/readme_fig/flow_frl3_52.npz")["flow"].astype(np.float32); fs = frames_of(s)
-    get = lambda k: {d["track"]: unpack(z[f"{k}_{n}"]) for n, d in enumerate(fr[k]["dets"])}
-    A, B = get(i), get(i + 1); ids = [t for t in (209, 204, 205, 199, 210, 206) if t in A and t in B]; col = dict(zip(ids, PAL)); M = {t: splat(A[t], fl) for t in ids}
+    D = SN / "out/graphs/base+waft" / s; fr = J(D / "dump.json")["frames"]; z = np.load(D / "masks.npz"); fl = np.load(ROOT / f"out/readme_fig/flow_{s}_{i}_{j}.npz")["flow"].astype(np.float32); fs = frames_of(s)
+    get = lambda k: {d["track"]: unpack(z[f"{k}_{n}"]) for n, d in enumerate(fr[k]["dets"]) if d["kept"] and d["name"] not in WALLS + ("window", "door", "blinds", "blind")}
+    A, B = get(i), get(j); ids = sorted((t for t in A if t in B and min(A[t].sum(), B[t].sum()) > 1500), key=lambda t: -A[t].sum()); col = dict(zip(ids, PAL)); M = {t: splat(A[t], fl) for t in ids}
     print("flow: IoU of moved and new mask", {t: round(float(iou(M[t], B[t])), 2) for t in ids}, "without WAFT", {t: round(float(iou(A[t], B[t])), 2) for t in ids})
     x = base(s, fs[i])
     for t in ids: paint(x, A[t], col[t])
     a = tags(x, [(centre(A[t]), str(t), col[t]) for t in ids], 44); x = base(s, fs[i])
-    for v in range(30, H, 60):
-        for u in range(30, W, 60):
+    step = int(max(60, 1.15 * np.median(np.hypot(*fl))))                             # arrows spaced so that they do not overlap
+    for k, v in enumerate(range(36, H, 58)):
+        for u in range(20 + (k % 2) * step // 2, W, step):
             p = (u * S, v * S); e = tuple(int(round(q)) for q in ((u + fl[0, v, u]) * S, (v + fl[1, v, u]) * S)); n = max(1, np.hypot(*fl[:, v, u]) * S)
             for c, w in (((0, 0, 0), 9), ((255, 190, 60), 5)): cv2.arrowedLine(x, p, e, c, w, cv2.LINE_AA, tipLength=min(.5, 20 / n))
-    b = Image.fromarray(x); x = base(s, fs[i + 1])
+    b = Image.fromarray(x); x = base(s, fs[j])
     for t in ids: paint(x, M[t], col[t], width=1)
     for c, w in (((0, 0, 0), 9), ((255, 255, 255), 5)):
         for t in ids: paint(x, B[t], c, width=w, filled=False)
     c = tags(x, [(centre(M[t]), str(t), col[t]) for t in ids], 44)
-    grid([[("Frame 1", INK, a), ("WAFT motion", INK, b), ("Frame 2", INK, c)]], OUT / "flow.jpg", size=26)
+    grid([[("Frame 1", INK, a), ("WAFT motion", INK, b), (f"Frame 2, {(j - i) / 2:g} s later", INK, c)]], OUT / out, size=26)
 
 
 if __name__ == "__main__": flow(); pipeline(); detection(); tracking(); relations()

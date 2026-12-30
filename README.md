@@ -86,9 +86,9 @@ Objects smaller than 1,500 pixels (0.5% of the image) don't count as missed. Som
 
 WAFT predicts how every pixel moves between two frames. We shift the old masks by that motion, and the new mask that overlaps a shifted one the most gets its ID.
 
-![Masks in one frame, WAFT motion, masks in the next frame](docs/figures/flow.jpg)
+![Masks in one frame, WAFT motion, masks in the next frame](docs/figures/motion.jpg)
 
-On the right, the shifted masks are filled in and the new SAM 3 masks are outlined in white. The arrows spread out because the camera is moving forward.
+The camera turns left here, so everything moves to the right. In the last picture, the shifted masks are filled in and the new SAM 3 masks are outlined in white. Part of the sofa (32) isn't filled in because it was outside the first frame. We used frames one second apart to make the motion easier to see; normally they are half a second apart.
 
 This stops working when an object is gone for too long:
 
