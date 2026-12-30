@@ -57,7 +57,7 @@ We ran everything on all 18 Replica scenes (3,468 frames, rendered along a walki
 
 In short, detection works well. Tracking works until an object has been out of view for more than 1.5 s, and after that it nearly always comes back with a new ID. DINOv2 fixes many of those cases but also mixes up different objects. None of the experiments clearly improved the precision of the final graph, so we still use the baseline.
 
-In the tables, ▲ is better than the baseline and ▼ is worse. We only mark a difference if its 95% confidence interval excludes zero.
+In the tables, the arrow next to each metric shows which direction is better: ↑ means higher is better, ↓ means lower is better. 🟢 marks a result that is better than the baseline and 🟥 one that is worse. We only mark a difference if its 95% confidence interval excludes zero. VLM calls and the breakdown by time away have no markers because we didn't run that test on them.
 
 ### Detection
 
@@ -65,14 +65,14 @@ In the tables, ▲ is better than the baseline and ▼ is worse. We only mark a 
 
 Green objects were found and dashed red ones were missed. Purple masks don't match any object well enough to count. We picked this frame because WAFT fill helps a lot here; the average gain is smaller.
 
-| | Found | Mask precision | Right name | VLM calls per frame |
+| | Found ↑ | Mask precision ↑ | Right name ↑ | VLM calls per frame ↓ |
 |---|---|---|---|---|
 | **Baseline** | **69.7%** | **84.7%** | **76.8%** | **1.0** |
 | *Experimental* | | | | |
-| + Recheck | 75.1% ▲ | 79.7% ▼ | 75.2% ▼ | 1.9 |
-| + Second call | 72.0% ▲ | 82.7% ▼ | 76.9% | 2.0 |
-| + Zoom tiles | 74.8% ▲ | 80.2% ▼ | 76.9% | 5.0 |
-| + WAFT fill | 77.3% ▲ | 75.2% ▼ | 75.2% ▼ | 1.0 |
+| + Recheck | 75.1% 🟢 | 79.7% 🟥 | 75.2% 🟥 | 1.9 |
+| + Second call | 72.0% 🟢 | 82.7% 🟥 | 76.9% | 2.0 |
+| + Zoom tiles | 74.8% 🟢 | 80.2% 🟥 | 76.9% | 5.0 |
+| + WAFT fill | 77.3% 🟢 | 75.2% 🟥 | 75.2% 🟥 | 1.0 |
 
 - **Found**: labelled objects covered by a mask with IoU (overlap divided by combined area) above 0.5.
 - **Mask precision**: masks that match a labelled object, a wall or the floor.
@@ -96,14 +96,14 @@ This stops working when an object is gone for too long:
 
 In the top row the same TV comes back after 30 s. The baseline gives it a new ID, while DINOv2 recognises it. In the bottom row DINOv2 gets it wrong and gives a second sofa the ID of the first. Green titles mean the ID is right, red ones that it is wrong.
 
-| | IDs per object | Purity | Right ID on return | Another object's ID on return |
+| | IDs per object ↓ | Purity ↑ | Right ID on return ↑ | Another object's ID on return ↓ |
 |---|---|---|---|---|
 | **Baseline** | **3.92** | **96.5%** | **5.2%** | **2.6%** |
 | *Experimental* | | | | |
-| + Longer gap | 3.59 ▲ | 94.0% ▼ | 16.0% ▲ | 4.9% ▼ |
-| + VLM re-ID | 2.61 ▲ | 86.0% ▼ | 36.6% ▲ | 18.7% ▼ |
-| + DINOv2 | 1.45 ▲ | 74.0% ▼ | 61.5% ▲ | 27.1% ▼ |
-| + DINOv2 + VLM | 1.77 ▲ | 81.8% ▼ | 55.8% ▲ | 22.8% ▼ |
+| + Longer gap | 3.59 🟢 | 94.0% 🟥 | 16.0% 🟢 | 4.9% 🟥 |
+| + VLM re-ID | 2.61 🟢 | 86.0% 🟥 | 36.6% 🟢 | 18.7% 🟥 |
+| + DINOv2 | 1.45 🟢 | 74.0% 🟥 | 61.5% 🟢 | 27.1% 🟥 |
+| + DINOv2 + VLM | 1.77 🟢 | 81.8% 🟥 | 55.8% 🟢 | 22.8% 🟥 |
 
 - **IDs per object**: how many IDs one real object ends up with. Ideally 1.
 - **Purity**: how much of an ID's masks belong to one object. It drops when different objects get merged.
@@ -111,7 +111,7 @@ In the top row the same TV comes back after 30 s. The baseline gives it a new ID
 
 Objects left the view and came back 3,802 times. How long they were gone makes all the difference to whether they get their old ID back:
 
-| | up to 1.5 s (n=230) | 2 to 4 s (n=533) | over 4 s (n=3,039) |
+| Right ID on return ↑ | up to 1.5 s (n=230) | 2 to 4 s (n=533) | over 4 s (n=3,039) |
 |---|---|---|---|
 | **Baseline** | **85.7%** | **0.2%** | **0.0%** |
 | *Experimental* | | | |
@@ -130,18 +130,18 @@ These scores are fine for comparing methods, but don't read them as the true acc
 
 The top row shows what the pipeline said and the bottom row the objects it was graded against. The bag really is on the kitchen unit. It counts as wrong because Replica labels the countertop as its own object.
 
-| | Objects found | Relation precision | Relation recall | VLM calls per frame |
+| | Objects found ↑ | Relation precision ↑ | Relation recall ↑ | VLM calls per frame ↓ |
 |---|---|---|---|---|
 | **Baseline** | **81.7%** | **47.8%** | **23.2%** | **2.0** |
 | *Experimental* | | | | |
-| + Recheck | 84.5% ▲ | 43.9% ▼ | 26.7% ▲ | 2.9 |
-| + Second call | 83.6% ▲ | 48.4% | 24.0% | 3.0 |
-| + Zoom tiles | 84.9% ▲ | 47.8% | 24.8% ▲ | 6.0 |
+| + Recheck | 84.5% 🟢 | 43.9% 🟥 | 26.7% 🟢 | 2.9 |
+| + Second call | 83.6% 🟢 | 48.4% | 24.0% | 3.0 |
+| + Zoom tiles | 84.9% 🟢 | 47.8% | 24.8% 🟢 | 6.0 |
 | + WAFT fill | 82.3% | 46.8% | 25.5% | 2.0 |
-| + Longer gap | 81.8% | 43.6% ▼ | 23.0% | 2.0 |
-| + VLM re-ID | 81.1% | 37.5% ▼ | 23.6% | 4.7 |
-| + DINOv2 | 71.9% ▼ | 24.9% ▼ | 20.4% ▼ | 2.0 |
-| + DINOv2 + VLM | 77.8% ▼ | 33.4% ▼ | 22.3% ▼ | 5.0 |
+| + Longer gap | 81.8% | 43.6% 🟥 | 23.0% | 2.0 |
+| + VLM re-ID | 81.1% | 37.5% 🟥 | 23.6% | 4.7 |
+| + DINOv2 | 71.9% 🟥 | 24.9% 🟥 | 20.4% 🟥 | 2.0 |
+| + DINOv2 + VLM | 77.8% 🟥 | 33.4% 🟥 | 22.3% 🟥 | 5.0 |
 
 - **Objects found**: objects in the scene that show up in the graph at least once.
 - **Relation precision**: relations in the graph that are also in the ground truth, out of those we can score.
