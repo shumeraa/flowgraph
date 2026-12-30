@@ -15,12 +15,12 @@ flowchart TD
 
 ### One frame, step by step
 
-This is a real frame from a [Replica](https://github.com/facebookresearch/Replica-Dataset) apartment. Follow the pictures from **a** to **d**. Pictures a, b and d show the same frame, and c shows the frame half a second earlier.
+This is a real frame from a [Replica](https://github.com/facebookresearch/Replica-Dataset) apartment. Follow the pictures from **a** to **d**. Pictures a, b and d show the same frame, and c shows an earlier one.
 
-![Steps a to d: boxes, masks, earlier IDs, IDs carried over](docs/figures/pipeline.jpg)
+![Steps a to d: boxes, masks, IDs in an earlier frame, IDs carried over](docs/figures/pipeline.jpg)
 
 - **Step 1, Detect.** The VLM looks at the frame, then names and boxes each object (a). SAM 3 turns each box into an exact mask (b).
-- **Step 2, Track.** Half a second earlier, the objects already had IDs (c). WAFT moves those masks into the current frame, so the same object keeps the same ID and colour (d). Here 9 of the 11 IDs carry over directly. Book 225 was missed in c and gets its ID back from one second earlier. 248 is new: a dark blind that the VLM calls a door.
+- **Step 2, Track.** Picture c is from 3 seconds earlier, when the camera was further back and the objects already had IDs. WAFT moves the masks from frame to frame, every half second, so the same object keeps the same ID and colour (d). The six large objects all keep theirs: bicycle 199, plant 204, pot 205, rug 206, television 209 and cabinet 210. Grey objects in c are out of view or no longer detected in d. The four books got their IDs between c and d. 248 is new: a dark blind that the VLM calls a door.
 - **Step 3, Relate.** The VLM sees the frame with its IDs and states how the objects relate. The result for this frame, without walls and books:
 
 ```mermaid
