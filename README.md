@@ -3,11 +3,14 @@
 **Scene graphs from plain RGB video, with no training.** Give it a video of a room. It returns the objects, one ID per object, and how they relate (`on`, `under`, `inside`, `next to`). It uses no depth, camera poses or 3D.
 
 ```mermaid
-flowchart LR
-  V["RGB video<br/>1 frame every 0.5 s"] --> D["<b>1. Detect</b><br/>Qwen3.8-27B (a VLM) names and boxes objects<br/>SAM 3 turns boxes into masks"]
-  D --> T["<b>2. Track</b><br/>WAFT optical flow moves old masks<br/>into the new frame; overlap keeps the ID"]
-  T --> R["<b>3. Relate</b><br/>Qwen3.8-27B states relations<br/>between the tagged objects"]
-  R --> G["<b>Scene graph</b><br/>the objects in the room<br/>and how they relate"]
+%%{init: {"flowchart": {"wrappingWidth": 700}}}%%
+flowchart TD
+  V["<b>RGB video</b>: 1 frame every 0.5 s"]
+  D["<b>1. Detect</b>: Qwen3.8-27B (a VLM) names and boxes objects, SAM 3 turns boxes into masks"]
+  T["<b>2. Track</b>: WAFT optical flow moves old masks into the new frame, overlap keeps the ID"]
+  R["<b>3. Relate</b>: Qwen3.8-27B states relations between the tagged objects"]
+  G["<b>Scene graph</b>: the objects in the room and how they relate"]
+  V --> D --> T --> R --> G
 ```
 
 Here is one real frame going through it, from Replica:
