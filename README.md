@@ -124,7 +124,7 @@ We couldn't score another 922 returns because the object wasn't detected before 
 
 ### Scene graph
 
-Grading the final graph is tricky. The correct answers come from rules applied to the 3D scan, not from people, so a sensible relation can still be marked wrong. About half of the relations can't be graded at all, usually because one of the objects has no match in Replica. The scores are still useful for comparing methods, since every method is graded by the same rules, but they don't tell you how accurate the graph really is.
+Grading the final graph is tricky. The correct answers come from rules applied to the 3D scan, not from people, so a sensible relation can still be marked wrong. About half of the baseline's relations (48%) can't be graded at all, usually because one of the objects has no match in Replica. The scores are still useful for comparing methods, since every method is graded by the same rules, but they don't tell you how accurate the graph really is.
 
 ![Three relations and what Replica says about them](docs/figures/relations.jpg)
 
@@ -153,7 +153,6 @@ Some more detail on the grading:
 
 - As an example of a rule, `next to` means less than 0.5 m apart.
 - Many of the "wrong" relations are debatable. Claude (an AI assistant) went through 10 of them and judged 4 to be real mistakes, 4 to be grading problems and 2 to be unclear. Nobody has double-checked that, and 10 is a small sample.
-- The exact share of the baseline's relations that can't be graded is 48%.
 - We changed the rules for rugs and potted plants after seeing the first results, which moved the baseline's precision from 45.1% to 47.8%.
 
 We also ran all 25 combinations of detection and tracking methods, scored with the [original](evals/graph_eval/results/replica.md) and [revised](evals/graph_eval/results/replica_regrade.md) rules. The full [detection](evals/vlm_sam_eval/results_replica/results.md) and [tracking](evals/permanence_eval/results_replica/results.md) tables are in the repo too.
