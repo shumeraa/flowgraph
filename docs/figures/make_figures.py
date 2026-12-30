@@ -39,8 +39,8 @@ def pipeline(s="frl_apartment_3", i0=47, i=53):
         for t, n, m in sorted(D, key=lambda d: -d[2].sum()): paint(x, m, col[t])
         return tags(x, [(centre(m), str(t), col[t]) for t, n, m in D], 40)
     ids, prev = shared(i, now), shared(i0, old)
-    grid([[("a. The VLM names and boxes objects", INK, a), ("b. SAM 3 turns each box into a mask", INK, b)], [("c. An earlier frame", INK, prev), ("d. This frame: same object, same ID", INK, ids)]],
-         OUT / "walkthrough.jpg", bands=("Step 1. Detect: find the objects in this frame", "Step 2. Track: WAFT carries the IDs over from earlier frames"))
+    grid([[("(a) VLM boxes", INK, a), ("(b) SAM 3 masks", INK, b)], [("(c) Earlier frame", INK, prev), ("(d) Same frame as (a)", INK, ids)]],
+         OUT / "walkthrough.jpg", bands=("Detection", "Tracking"))
     E = [e for e in g["edges"] if i in e["observed"]]; print("kept IDs shared with the frame before:", sorted({t for t, _, _ in now} & {t for t, _, _ in old}), "new:", sorted({t for t, _, _ in now} - {t for t, _, _ in old}))
     for e in E: print("  ", name[e["source"]], e["source"], e["relation"], name[e["target"]], e["target"], "frames:", len(e["observed"]))
 
@@ -58,8 +58,8 @@ def detection(s="frl_apartment_3", f=34):
         for g in O:
             if g not in hit: dashed(x, G[g], BAD)
         for m in false: paint(x, m, (150, 60, 190), 0.35, 4)
-        t = title if ms is None else f"{title}: {len(hit)} of {len(O)}"; print("  ", t, "masks matching nothing:", len(false), "| found:", [obj[str(g)]["label"] for g in hit]); return t, INK, Image.fromarray(x)
-    grid([[panel(None, "Labelled objects"), panel(b, "Baseline"), panel(np.concatenate([b, e]), "+ WAFT fill")]], OUT / "detection.jpg", size=26)
+        t = title if ms is None else f"{title} ({len(hit)} of {len(O)})"; print("  ", t, "masks matching nothing:", len(false), "| found:", [obj[str(g)]["label"] for g in hit]); return t, INK, Image.fromarray(x)
+    grid([[panel(None, "Ground truth"), panel(b, "Baseline"), panel(np.concatenate([b, e]), "WAFT fill")]], OUT / "detection.jpg", size=26)
 
 
 def tracking():
@@ -75,17 +75,17 @@ def tracking():
         print("tracking", s, what, "gt", h, "->", g, "gap s", (j - i) / 2, I); fs = frames_of(s)
         def p(q, k, t, c): m = mask(q, k); return tags(paint(base(s, fs[q]), m, c), [(centre(m), f"ID {t}", c)], 44)
         gap = (j - i) / 2; same = what == "television"; w0, w1 = I["waft"]; d0, d1 = I["dino_60"]; assert w0 != w1 and d0 == d1 and same == (g == h)
-        rows.append([(f"{what.capitalize()} leaves the view" if same else "One sofa", INK, p(i, a, d0, NEW)), (f"Back after {gap:.0f} s. Baseline: new ID" if same else f"Another, {gap:.0f} s later. Baseline: new ID", BAD if same else OK, p(j, b, w1, PAL[0])),
-                     ("DINOv2: old ID, right" if same else "DINOv2: same ID, wrong", OK if same else BAD, p(j, b, d1, NEW))]); print("   baseline IDs", w0, w1)
+        rows.append([("TV" if same else "Sofa 1", INK, p(i, a, d0, NEW)), (f"Same TV {gap:.0f} s later, baseline" if same else f"Sofa 2, baseline", BAD if same else OK, p(j, b, w1, PAL[0])),
+                     (f"Same TV {gap:.0f} s later, DINOv2" if same else "Sofa 2, DINOv2", OK if same else BAD, p(j, b, d1, NEW))]); print("   baseline IDs", w0, w1)
     grid(rows, OUT / "tracking.jpg", size=24)
 
 
 def relations():
     P = {p["n"]: p for p in J(ROOT / "out/graded_examples/picks.json")}; top, bot = [], []
-    for n, t, c in ((9, "right", OK), (14, "marked wrong, but fair", BAD), (8, "marked wrong, real mistake", BAD)):
+    for n, t, c in ((9, "correct", OK), (14, "marked wrong", BAD), (8, "wrong", BAD)):
         p = P[n]; s = p["scene"]; D = SN / "out/graphs/base+waft" / s; F = J(D / "dump.json")["frames"]; z = np.load(D / "masks.npz"); i = [int(q["frame"]) for q in F].index(int(p["frame"])); ins, _ = gt(s, p["frame"]); A = []
         for t_ in p["ids"]: k = next(k for k, d in enumerate(F[i]["dets"]) if d["kept"] and d["track"] == t_); A.append(unpack(z[f"{i}_{k}"]))
-        for out, ms, names, title in ((top, A, (p["said"][0], p["said"][2]), f"{p['said'][0]} {p['said'][1]} {p['said'][2]}: {t}"), (bot, [ins == q for q in p["gid"]], p["true"], "Replica: " + ("; ".join(f"{a} {r} {b}" for a, r, b in [(b, r, a) if r == "next to" and a != p["true"][0] else (a, r, b) for a, r, b in p["truth"]] if a == p["true"][0]) or "no relation for this pair"))):
+        for out, ms, names, title in ((top, A, (p["said"][0], p["said"][2]), f"{p['said'][0]} {p['said'][1]} {p['said'][2]} ({t})"), (bot, [ins == q for q in p["gid"]], p["true"], "Replica: " + ("; ".join(f"{a} {r} {b}" for a, r, b in [(b, r, a) if r == "next to" and a != p["true"][0] else (a, r, b) for a, r, b in p["truth"]] if a == p["true"][0]) or "no relation"))):
             x = base(s, p["frame"]); paint(x, ms[1], PAL[3], 0.35); paint(x, ms[0], NEW, 0.6)
             out.append((title, c if out is top else MUTE, tags(x, [(centre(ms[1]), names[1], PAL[3]), (centre(ms[0]), names[0], NEW)], 40)))
         print("relation", n, s, p["frame"], p["said"], p["ok"], p["truth"], "gap", p["gap"])
@@ -111,7 +111,7 @@ def flow(s="frl_apartment_3", i=52):
     for c, w in (((0, 0, 0), 9), ((255, 255, 255), 5)):
         for t in ids: paint(x, B[t], c, width=w, filled=False)
     c = tags(x, [(centre(M[t]), str(t), col[t]) for t in ids], 44)
-    grid([[("IDs in one frame", INK, a), ("WAFT: where each pixel moves", INK, b), ("Next frame: moved masks fit", INK, c)]], OUT / "flow.jpg", size=26)
+    grid([[("Frame 1", INK, a), ("WAFT motion", INK, b), ("Frame 2", INK, c)]], OUT / "flow.jpg", size=26)
 
 
 if __name__ == "__main__": flow(); pipeline(); detection(); tracking(); relations()
