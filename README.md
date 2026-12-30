@@ -7,7 +7,7 @@ flowchart LR
   V["RGB video<br/>1 frame every 0.5 s"] --> D["<b>1. Detect</b><br/>Qwen3.8-27B (a VLM) names and boxes objects<br/>SAM 3 turns boxes into masks"]
   D --> T["<b>2. Track</b><br/>WAFT optical flow moves old masks<br/>into the new frame; overlap keeps the ID"]
   T --> R["<b>3. Relate</b><br/>Qwen3.8-27B states relations<br/>between the tagged objects"]
-  R --> G["<b>Scene graph</b><br/>relations stated in<br/>2 or more frames"]
+  R --> G["<b>Scene graph</b><br/>the objects in the room<br/>and how they relate"]
 ```
 
 Here is one real frame going through it, from Replica:
