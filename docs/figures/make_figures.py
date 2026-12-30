@@ -81,15 +81,19 @@ def tracking():
 
 
 def relations():
-    P = {p["n"]: p for p in J(ROOT / "out/graded_examples/picks.json")}; top, bot = [], []
-    for n, t, c in ((9, "correct", OK), (14, "marked wrong", BAD), (8, "wrong", BAD)):
-        p = P[n]; s = p["scene"]; D = SN / "out/graphs/base+waft" / s; F = J(D / "dump.json")["frames"]; z = np.load(D / "masks.npz"); i = [int(q["frame"]) for q in F].index(int(p["frame"])); ins, _ = gt(s, p["frame"]); A = []
-        for t_ in p["ids"]: k = next(k for k, d in enumerate(F[i]["dets"]) if d["kept"] and d["track"] == t_); A.append(unpack(z[f"{i}_{k}"]))
-        for out, ms, names, title in ((top, A, (p["said"][0], p["said"][2]), f"{p['said'][0]} {p['said'][1]} {p['said'][2]} ({t})"), (bot, [ins == q for q in p["gid"]], p["true"], "Replica: " + ("; ".join(f"{a} {r} {b}" for a, r, b in [(b, r, a) if r == "next to" and a != p["true"][0] else (a, r, b) for a, r, b in p["truth"]] if a == p["true"][0]) or "no relation"))):
-            x = base(s, p["frame"]); paint(x, ms[1], PAL[3], 0.35); paint(x, ms[0], NEW, 0.6)
-            out.append((title, c if out is top else MUTE, tags(x, [(centre(ms[1]), names[1], PAL[3]), (centre(ms[0]), names[0], NEW)], 40)))
-        print("relation", n, s, p["frame"], p["said"], p["ok"], p["truth"], "gap", p["gap"])
-    grid([top, bot], OUT / "relations.jpg", size=20)
+    """three graded relations: the pipeline's masks and relation, and what Replica lists for that pair"""
+    P = {p["n"]: p for p in J(ROOT / "out/graded_examples/picks.json")}; row = []
+    for n, verdict, c in ((9, "correct", OK), (14, "marked wrong", BAD), (8, "wrong", BAD)):
+        p = P[n]; s = p["scene"]; D = SN / "out/graphs/base+waft" / s; F = J(D / "dump.json")["frames"]; z = np.load(D / "masks.npz"); i = [int(q["frame"]) for q in F].index(int(p["frame"]))
+        a, b = (unpack(z[f"{i}_{next(k for k, d in enumerate(F[i]['dets']) if d['kept'] and d['track'] == t)}"]) for t in p["ids"])
+        x = base(s, p["frame"]); paint(x, b, PAL[3], 0.35); paint(x, a, NEW, 0.6); T = [(centre(b), p["said"][2], PAL[3]), (centre(a), p["said"][0], NEW)]
+        if n == 14:                                                                   # Replica's countertop, a separate object inside the pipeline's cabinet mask
+            ins, _ = gt(s, p["frame"]); obj = J(SN / "extracted" / s / "objects.json"); g = max((g for g in np.unique(ins[b]) if g and "counter" in obj[str(g)]["label"]), key=lambda g: (b & (ins == g)).sum())
+            print("countertop:", g, obj[str(g)]["label"], "share inside the cabinet mask", round(float((b & (ins == g)).sum() / (ins == g).sum()), 2)); cx, cy = centre(ins == g)
+            paint(x, ins == g, (255, 205, 0), 0.75, 4); T.append(((cx + 268, cy), "countertop", (150, 115, 0)))
+        r = [(v, q, u) if q == "next to" and u != p["true"][0] else (u, q, v) for u, q, v in p["truth"]]; r = next((" ".join(q) for q in r if q[0] == p["true"][0]), "no relation")
+        row.append((f"Pipeline: {' '.join(p['said'])}\nReplica: {r} ({verdict})", c, tags(x, T, 40))); print("relation", n, s, p["frame"], p["said"], p["ok"], p["truth"])
+    grid([row], OUT / "relation_examples.jpg", size=24, head=84)
 
 
 def flow(s="office_2", i=7, j=9, out="motion.jpg"):

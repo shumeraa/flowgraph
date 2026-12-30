@@ -61,13 +61,13 @@ def tags(x, items, size=34):
 
 
 def grid(rows, path, width=1800, gap=28, head=46, size=30, bands=None):
-    """rows of (title, colour, image); titles above the panels. bands: one heading per row; they also draw an arrow between the panels"""
+    """rows of (title, colour, image); titles above the panels (a second title line gets the colour). bands: one heading per row; they also draw an arrow between the panels"""
     n = max(map(len, rows)); gap = 84 if bands else gap; w = (width - gap * (n - 1)) // n; hs = w * H // W; out = []; top = 74 if bands else 0
     for q, r in enumerate(rows):
         y = Image.new("RGB", (width, top + head + hs), (255, 255, 255)); d = ImageDraw.Draw(y); y0 = top + head
         if bands: d.rounded_rectangle((0, 0, width - 1, top - 16), 10, fill=INK); d.text((20, (top - 16) / 2), bands[q], font=font(32, True), fill=(255, 255, 255), anchor="lm")
         for k, (t, c, im) in enumerate(r):
-            x = k * (w + gap); d.text((x, top + 4), t, font=font(size, True), fill=c); y.paste(im.resize((w, hs), Image.LANCZOS), (x, y0)); d.rectangle((x, y0, x + w - 1, y0 + hs - 1), outline=LINE, width=2)
+            x = k * (w + gap); [d.text((x, top + 4 + q * (size + 10)), l, font=font(size, True), fill=c if q or "\n" not in t else INK) for q, l in enumerate(t.split("\n"))]; y.paste(im.resize((w, hs), Image.LANCZOS), (x, y0)); d.rectangle((x, y0, x + w - 1, y0 + hs - 1), outline=LINE, width=2)
             if bands and k: m = y0 + hs // 2; d.line((x - gap + 10, m, x - 32, m), fill=INK, width=12); d.polygon([(x - 38, m - 26), (x - 8, m), (x - 38, m + 26)], fill=INK)
         out.append(y)
     gy = 36 if bands else 28; z = Image.new("RGB", (width, sum(o.height for o in out) + gy * (len(out) - 1)), (255, 255, 255)); y = 0

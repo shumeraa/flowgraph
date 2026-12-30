@@ -126,9 +126,9 @@ We couldn't score another 922 returns because the object wasn't detected before 
 
 Grading the final graph is tricky. The correct answers come from rules applied to the 3D scan, not from people, so a sensible relation can still be marked wrong. About half of the baseline's relations (48%) can't be graded at all, usually because one of the objects has no match in Replica. The scores are still useful for comparing methods, since every method is graded by the same rules, but they don't tell you how accurate the graph really is.
 
-![Three relations and what Replica says about them](docs/figures/relations.jpg)
+![Three relations from the pipeline, with Replica's answer above each](docs/figures/relation_examples.jpg)
 
-The top row shows what the pipeline said and the bottom row the objects it was graded against. The bag really is on the kitchen unit. It counts as wrong because Replica labels the countertop as its own object.
+Above each picture is the relation the pipeline gave and what Replica says for the same two objects. In the middle one, the bag really is on the kitchen cabinet. It counts as wrong because Replica labels the countertop (yellow) as its own object, so for Replica the bag is on the countertop and not on the cabinet.
 
 | | Objects found ↑ | Relation precision ↑ | Relation recall ↑ | VLM calls per frame ↓ |
 |---|---|---|---|---|
