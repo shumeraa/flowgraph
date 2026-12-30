@@ -13,20 +13,44 @@ Footprint = the 5 cm xy cells holding an object's points (grown by one cell).
   inside(A,B) : >= IN_FRAC of A's points in B's box, and B covers A from above (>= COVER) or B is an open container (trash can, box, ...).
   next to     : as v1: footprint boxes closer than NEAR, vertical ranges overlap, and no on/under/inside between the two.
 A pair can hold several relations (books on and inside a bookshelf); a prediction is right if it is any of them.
+v3 (--v3, writes out/sg_gt3/; added 2026-12-26 after looking at Replica results, v2 stays the default) = v2 plus:
+  on(A,rug or mat) does not need A above FLOOR_GAP; an indoor plant on a vase / pot / plant stand is also inside it.
 v1 (--v1) is kept for comparison: out/sg_gt/. v2 writes out/sg_gt2/.
 Usage: python sg_gtrel.py scene0318_00 [--v1]   |   python sg_gtrel.py scene0318_00 check"""
 import json, sys
 import numpy as np
 from plyfile import PlyData
-from sn_common import SN, OUT
+from sn_common import SN, SPP, REPLICA, OUT
 
 ON_GAP, ON_OVL, IN_FRAC, NEAR = 0.12, 0.3, 0.8, 0.5           # v1
 CELL, COVER, FLOOR_GAP, ON_BELOW, ON_ABOVE, UNDER_MAX = 0.05, 0.3, 0.08, 0.10, 0.06, 1.0
 OPEN = {"trash can", "recycling bin", "box", "basket", "bin", "sink", "bathtub", "bucket", "laundry basket", "storage bin", "bowl", "tray"}
 STRUCTURAL = {"wall", "floor", "ceiling"}
+FLAT, PLANT, HOLDER = {"rug", "mat"}, {"indoor plant", "flower"}, {"vase", "pot", "plant stand"}     # v3
 
 
 def load(scene):
+    if REPLICA:                                                    # Replica: habitat mesh_semantic.ply, per-face object_id, z up; one "segment" per object
+        raw = SN / "raw/data" / scene / "habitat"; ply = PlyData.read(str(raw / "mesh_semantic.ply"))
+        v = ply["vertex"]; P = np.stack([v["x"], v["y"], v["z"]], 1).astype(np.float64)
+        up = -np.array(json.load(open(raw / "info_semantic.json"))["gravity_dir"], float); up /= np.linalg.norm(up)
+        ax = np.cross(up, [0, 0, 1.0]); sn, cs = np.linalg.norm(ax), up[2]                       # rotate so gravity is -z (room_2 is tilted ~9 deg)
+        if sn > 1e-6:
+            k = ax / sn; K = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]]); Rg = np.eye(3) + sn * K + (1 - cs) * K @ K
+            P = P @ Rg.T
+        F = ply["face"]; fid = np.asarray(F["object_id"]); seg = np.full(len(P), -1, np.int64)
+        for k in range(len(fid)): seg[F["vertex_indices"][k]] = fid[k]
+        info = json.load(open(raw / "info_semantic.json")); cls = {c["id"]: c["name"] for c in info["classes"]}
+        agg = [dict(objectId=int(o["id"]), label=cls.get(o["class_id"], "undefined").replace("-", " ").lower(), segments=[int(o["id"])])
+               for o in info["objects"] if o and cls.get(o["class_id"], "undefined") not in ("undefined", "")]
+        return P, seg, agg
+    if SPP:                                                        # ScanNet++: laser-scan mesh, already gravity-aligned (z up); same segment format
+        raw = SN / "raw/data" / scene / "scans"; ply = PlyData.read(str(raw / "mesh_aligned_0.05.ply"))["vertex"]
+        P = np.stack([ply["x"], ply["y"], ply["z"]], 1).astype(np.float64)
+        anno = json.load(open(raw / "segments_anno.json")); agg = anno["segGroups"] if isinstance(anno, dict) else anno
+        agg = [dict(g, objectId=int(g.get("objectId", g.get("id"))), label=str(g["label"]).strip().lower()) for g in agg
+               if str(g["label"]).strip().lower() not in {"remove", "split", "unknown", "ignore"}]     # same placeholders as spp_data.IGNORE_LABELS
+        return P, np.array(json.load(open(raw / "segments.json"))["segIndices"]), agg
     raw = SN / "raw/scans" / scene
     ply = PlyData.read(str(raw / f"{scene}_vh_clean_2.ply"))["vertex"]
     P = np.stack([ply["x"], ply["y"], ply["z"]], 1).astype(np.float64)
@@ -79,7 +103,7 @@ def cells(q, grow=True):
 
 
 
-def relations2(obs, floor_z):
+def relations2(obs, floor_z, v3=False):
     ids = [i for i, o in obs.items() if o["label"] not in STRUCTURAL]
     lo = {i: np.array(obs[i]["lo"]) for i in ids}; hi = {i: np.array(obs[i]["hi"]) for i in ids}
     foot = {i: cells(obs[i]["pts"], grow=False) for i in ids}
@@ -90,7 +114,7 @@ def relations2(obs, floor_z):
             if a == b: continue
             if lo[b][0] > hi[a][0] + 0.1 or hi[b][0] < lo[a][0] - 0.1 or lo[b][1] > hi[a][1] + 0.1 or hi[b][1] < lo[a][1] - 0.1: continue   # footprints apart
             q = obs[b]["pts"]
-            if lo[a][2] - floor_z >= FLOOR_GAP:                                     # on: B has a surface just below A, and is not beside A there
+            if lo[a][2] - floor_z >= FLOOR_GAP or (v3 and obs[b]["label"] in FLAT and obs[a]["label"] not in FLAT):                                     # on: B has a surface just below A, and is not beside A there
                 near = q[np.all((q[:, :2] >= lo[a][:2] - 0.15) & (q[:, :2] <= hi[a][:2] + 0.15), 1)]
                 band = near[(near[:, 2] >= lo[a][2] - ON_BELOW) & (near[:, 2] <= lo[a][2] + ON_ABOVE)]
                 side = near[(near[:, 2] > lo[a][2] + ON_ABOVE) & (near[:, 2] < hi[a][2] - 0.02)]   # B next to/behind A at A's height
@@ -101,6 +125,10 @@ def relations2(obs, floor_z):
             if covered and hi[a][2] < hi[b][2] and (a, "on", b) not in rels: rels.add((a, "under", b))
             pa = obs[a]["pts"]; inbox = np.all((pa >= lo[b] - 0.02) & (pa <= hi[b] + 0.02), 1).mean()
             if inbox >= IN_FRAC and (covered or obs[b]["label"] in OPEN): rels.add((a, "inside", b))
+    if v3:
+        for s, r, o in list(rels):
+            p, h = (s, o) if r == "on" else (o, s) if r == "under" else (None, None)
+            if p and obs[p]["label"] in PLANT and obs[h]["label"] in HOLDER: rels.add((p, "inside", h))
     pairs = {(min(s, o), max(s, o)) for s, _, o in rels}
     for a in ids:
         for b in ids:
@@ -111,16 +139,16 @@ def relations2(obs, floor_z):
     return sorted(rels)
 
 
-def build(scene, v1=False):
+def build(scene, v1=False, v3=False):
     if v1:
         obs = objects(scene); rels = relations(obs, STRUCTURAL)
     else:
         obs = objects(scene, with_points=True)
         fl = [o["pts"][:, 2] for o in obs.values() if o["label"] == "floor"]
         floor_z = float(np.percentile(np.concatenate(fl), 50)) if fl else float(min(o["lo"][2] for o in obs.values()))
-        rels = relations2(obs, floor_z)
+        rels = relations2(obs, floor_z, v3)
         for o in obs.values(): o.pop("pts")
-    return dict(scene=scene, version=1 if v1 else 2, objects={str(k): v for k, v in obs.items()}, relations=[list(r) for r in rels])
+    return dict(scene=scene, version=1 if v1 else 3 if v3 else 2, objects={str(k): v for k, v in obs.items()}, relations=[list(r) for r in rels])
 
 
 def check(scene, n=3):
@@ -135,7 +163,7 @@ if __name__ == "__main__":
     s = sys.argv[1]
     if len(sys.argv) > 2 and sys.argv[2] == "check": check(s)
     else:
-        v1 = "--v1" in sys.argv; g = build(s, v1); d = OUT / ("sg_gt" if v1 else "sg_gt2"); d.mkdir(exist_ok=True)
+        v1, v3 = "--v1" in sys.argv, "--v3" in sys.argv; g = build(s, v1, v3); d = OUT / ("sg_gt" if v1 else "sg_gt3" if v3 else "sg_gt2"); d.mkdir(parents=True, exist_ok=True)
         json.dump(g, open(d / f"{s}.json", "w"))
         from collections import Counter
         print(s, len(g["objects"]), "objects", len(g["relations"]), "relations", Counter(r[1] for r in g["relations"]))

@@ -9,6 +9,7 @@ Scored frames: N_SCORED per scene, evenly spaced, never the first or last (m1 an
 Output out/<scene>/: vlm.jsonl (answer cache, resumable), pred.npz (bit-packed masks "<arm>_<i>"; non-base arms hold only the ADDED
 masks), pred.json (names, calls, seconds), written last = scene done.
 Several workers / jobs can run at once: scenes are claimed with a lock file that is stale when not touched for 5 min.
+ScanNet++ (FLOWGRAPH_DATASET=scannetpp): scenes splits/spp_test.txt, N_SCORED 30, output $FLOWGRAPH_DATA/scannetpp/evals/vlm_sam_eval/.
 Usage: python run.py work | status"""
 import hashlib, json, os, subprocess, sys, threading, time, traceback, urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -18,14 +19,14 @@ from PIL import Image
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "src"))
 from sg_pipeline import Builder, P_DET, MODEL, DUP_IOU, box_px, jpeg_b64, json_list, word
-from sn_common import ROOT, W, H, MIN_AREA, frames_of, rgb
+from sn_common import DEV, EVAL, SN, SPP, W, H, MIN_AREA, frames_of, rgb
 from sn_flowlib import iou, splat
 
 cv2.setNumThreads(4)
-OUT = Path(os.environ.get("VSE_OUT", HERE / "out"))
-SCENES = (ROOT / "splits/eval.txt").read_text().split()
+OUT = Path(os.environ.get("VSE_OUT", SN / "evals/vlm_sam_eval" if SPP else HERE / "out"))   # ScanNet++: kept with the data
+SCENES = EVAL + (DEV if SPP else [])                # ScanNet: splits/eval.txt; ScanNet++: spp_test (graded) + spp_select (to pick the winner)
 ARMS = ["base", "m1", "pass2", "tiles", "fill"]
-N_SCORED = 20
+N_SCORED = int(os.environ.get("VSE_SCORED", 30 if SPP else 20))   # ScanNet++ videos are longer
 THREADS = int(os.environ.get("VSE_THREADS", 4))     # VLM calls in flight per worker
 STALE = 300
 STRUCT_NAMES = {"wall", "floor", "ceiling"}

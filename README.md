@@ -157,7 +157,7 @@ We also ran all 25 combinations of detection and tracking methods, scored with t
 
 ## Setup
 
-The code is written for the Lonestar6 cluster. [docs/running.md](docs/running.md) covers the options and output format.
+The code is written for the Lonestar6 cluster.
 
 ```bash
 python3.10 -m venv .venv
@@ -165,6 +165,15 @@ python3.10 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m pytest tests               # CPU only, mock models
 ```
+
+To rerun the evaluation above on Replica:
+
+```bash
+sbatch scripts/run_replica_render.sh           # render the frames and ground truth
+sbatch scripts/run_replica.sh                  # run every method and score it
+```
+
+[docs/running.md](docs/running.md) explains how to get the data and models, how to run a single scene or method, and what the output looks like.
 
 ## References
 

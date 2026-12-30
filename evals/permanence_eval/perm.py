@@ -7,7 +7,9 @@ its old ID back. M1 and M3 are off; an "unsure" VLM answer means a new ID.
   dino_XX   the earlier object with the most similar crop (DINOv2 CLS, cosine, best over its sightings) if similarity >= 0.XX. All
             thresholds are run; the scorer picks one on the dev scenes and reports only that one
   dino_vlm  the 4 most similar earlier objects of any type, then the VLM decides as in M2
-Scenes: splits/eval.txt (all arms) and splits/dev.txt (waft and dino_XX only, to pick the threshold). Every frame is used.
+Scenes: sn_common.EVAL (all arms) and sn_common.DEV (waft and dino_XX only, to pick the threshold). Every frame is used.
+ScanNet: splits/eval.txt + dev.txt, output here in out/. ScanNet++ (FLOWGRAPH_DATASET=scannetpp): spp_test + spp_select, output in
+$FLOWGRAPH_DATA/scannetpp/evals/permanence_eval/.
 Detector answers are read from ../vlm_sam_eval/out/<scene>/vlm.jsonl when there (asked again otherwise).
 Output out/<scene>/: dets.npz/.json, vlm.jsonl (answer cache), pred.json (IDs; written last = scene done). GT is not used here.
 Usage: python perm.py work | status"""
@@ -21,12 +23,11 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "vlm_sam_eval"))
 import run as vs                                                           # VLM client, SAM loader, scene locks of the first eval
 from sg_pipeline import LETTERS, MAX_CAND, MAXGAP, MIN_IOU, Builder, P_DET, P_REID, json_obj, mask_box, red_box
-from sn_common import DEV, ROOT, W, H, frames_of, rgb
+from sn_common import DEV, EVAL, SN, SPP, W, H, frames_of, rgb
 from sn_flowlib import splat
 
-DET_CACHE = HERE.parent / "vlm_sam_eval/out"
-OUT = vs.OUT = Path(os.environ.get("PERM_OUT", HERE / "out"))              # vs.claim / vs.done look in vs.OUT
-EVAL = (ROOT / "splits/eval.txt").read_text().split()
+DET_CACHE = vs.OUT                                                         # detector answers of the VLM + SAM eval
+OUT = vs.OUT = Path(os.environ.get("PERM_OUT", SN / "evals/permanence_eval" if SPP else HERE / "out"))              # vs.claim / vs.done look in vs.OUT
 THRS = [40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95]
 P_REID_ANY = P_REID.replace("each with one previously seen {type} in a red box", "each with one previously seen object in a red box")
 assert P_REID_ANY != P_REID
@@ -147,7 +148,7 @@ def run_scene(s, get_sam, emb_of, flow_of, url):
     w = Warps(dets, flow)
     def mk(**k): return Arm(imgs, dets, emb, w, **k)
     arms = dict(waft=mk(), **{f"dino_{t}": mk(mode="dino", thr=t / 100) for t in THRS}); asked = {}
-    if s in EVAL: arms["gap8"] = mk(gap=8); asked = dict(m2=mk(mode="m2", vlm=vs.Asker(vlm)), dino_vlm=mk(mode="dino_vlm", vlm=vs.Asker(vlm)))
+    if s in EVAL or SPP: arms["gap8"] = mk(gap=8); asked = dict(m2=mk(mode="m2", vlm=vs.Asker(vlm)), dino_vlm=mk(mode="dino_vlm", vlm=vs.Asker(vlm)))
     with ThreadPoolExecutor(2) as ex:                                     # the two VLM arms wait for answers at the same time
         for i in range(n):
             fs = [ex.submit(a.step, i) for a in asked.values()]

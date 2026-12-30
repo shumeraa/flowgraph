@@ -6,13 +6,22 @@ import numpy as np
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
-# ScanNet data root (raw/, extracted/). Override with FLOWGRAPH_DATA=<dir containing scannet/>.
-SN = Path(os.environ.get("FLOWGRAPH_DATA", "/work/11808/shumera/ls6/flowgraph_shared_resources")) / "scannet"
+# Dataset: FLOWGRAPH_DATASET=scannet (default) or scannetpp. Data root (raw/, extracted/): FLOWGRAPH_DATA=<dir containing scannet/ or scannetpp/>.
+# With scannetpp, extracted/ has the same layout (rgb/, instance/, meta.json) plus ignore/ and objects.json (made by spp_data.py),
+# DEV = the scenes used to pick settings, EVAL = the graded scenes, and every output goes to $FLOWGRAPH_DATA/scannetpp/out/ (kept with the data).
+DATASET = os.environ.get("FLOWGRAPH_DATASET", "scannet")
+assert DATASET in ("scannet", "scannetpp", "replica"), DATASET
+SPP = DATASET != "scannet"           # rendered GT layout (instance = id+1, ignore/, objects.json): ScanNet++ or Replica
+REPLICA = DATASET == "replica"
+SN = Path(os.environ.get("FLOWGRAPH_DATA", "/work/11808/shumera/ls6/flowgraph_shared_resources")) / DATASET
 EXT = SN / "extracted"
-OUT = ROOT / "out"
+OUT = SN / "out" if SPP else ROOT / "out"
 W, H = 640, 480
 MIN_AREA = 1500                      # px at 640x480 (0.5% of the image), same as the SceneNN test
-DEV = (ROOT / "splits/dev.txt").read_text().split()
+def _split(name): p = ROOT / "splits" / name; return p.read_text().split() if p.exists() else []
+DEV = [] if REPLICA else _split("spp_select.txt" if SPP else "dev.txt")      # Replica: nothing tuned, every scene graded
+EVAL = _split("replica.txt" if REPLICA else "spp_test.txt" if SPP else "eval.txt")
+if os.environ.get("FLOWGRAPH_SCENES"): EVAL = os.environ["FLOWGRAPH_SCENES"].split(",")   # smoke tests: a subset of the graded scenes
 NYU40 = ["wall", "floor", "cabinet", "bed", "chair", "sofa", "table", "door", "window", "bookshelf", "picture", "counter",
          "blinds", "desk", "shelves", "curtain", "dresser", "pillow", "mirror", "floor mat", "clothes", "ceiling", "books",
          "refrigerator", "television", "paper", "towel", "shower curtain", "box", "whiteboard", "person", "night stand",
@@ -52,7 +61,7 @@ def label_map():
     """(id2nyu: raw label id -> nyu40id, word2nyu: normalised name -> nyu40id)."""
     global _LM
     if _LM: return _LM
-    rows = [l.rstrip("\n").split("\t") for l in open(SN / "raw/scannetv2-labels.combined.tsv")][1:]
+    rows = [l.rstrip("\n").split("\t") for l in open(SN.parent / "scannet/raw/scannetv2-labels.combined.tsv")][1:]   # ScanNet's map, also for ScanNet++ labels
     id2nyu, cnt = {}, {}
     for r in rows:
         i, raw, cat, c, nyu = int(r[0]), r[1], r[2], int(r[3] or 0), int(r[4] or 0)
@@ -79,8 +88,25 @@ def word_to_nyu(word):
 
 
 # ---- GT ----
+_OBJ = {}
+def spp_objects(s):
+    """ScanNet++: {instance id: dict(label, nyu)} of a scene (objects.json from spp_data.py)."""
+    if s not in _OBJ: _OBJ[s] = {int(k): v for k, v in json.load(open(EXT / s / "objects.json")).items()}
+    return _OBJ[s]
+
+
+def gt_ignore(s, f):
+    """(H,W) bool: pixels no GT can judge. ScanNet: unannotated (instance 0). ScanNet++: no mesh hit, unannotated mesh, anonymized."""
+    if SPP: return np.array(Image.open(EXT / s / f"ignore/{f}.png")) > 0
+    return np.array(Image.open(EXT / s / f"instance/{f}.png")) == 0
+
+
 def gt(s, f):
     """-> inst (H,W int) and {inst_id: (nyu40id, area)} from the filtered 2D GT (0 = unannotated)."""
+    if SPP:                                                      # rendered from the annotated laser-scan mesh; id = objectId + 1
+        ins = np.array(Image.open(EXT / s / f"instance/{f}.png")).astype(np.int32); obj = spp_objects(s)
+        ids, cnt = np.unique(ins, return_counts=True)
+        return ins, {int(i): (obj[int(i)]["nyu"], int(c)) for i, c in zip(ids, cnt) if i and int(i) in obj}
     ins = np.array(Image.open(EXT / s / f"instance/{f}.png")).astype(np.int32)
     lab = np.array(Image.open(EXT / s / f"label/{f}.png")).astype(np.int32)
     id2nyu, _ = label_map()
